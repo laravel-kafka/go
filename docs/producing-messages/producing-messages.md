@@ -1,0 +1,73 @@
+---
+title: Producing messages
+weight: 1
+---
+
+To publish your messages to Kafka, use the `kafka.Publish` function, passing the topic the message should be published to, and send it with the context you have at hand, the request `r` in a handler or the `ctx` your job, listener or command receives:
+
+```go
+err := kafka.Publish("topic-name").
+	WithBody(map[string]any{"order_id": 1}).
+	Send(r)
+```
+
+This function returns a `*kafka.PendingMessage`, which you can use to configure the message before sending it.
+
+### Asynchronous publishing
+
+Messages are published asynchronously by default. Calling `Send` queues the message on the producer, which delivers it in the background, so your handlers don't wait for Kafka to acknowledge each message.
+
+Every connection has a single producer, created the first time you publish a message and shared by every message published through that connection. Queued messages are flushed, which means the application waits until Kafka acknowledged them, at the following moments:
+
+- Every second, through the `kafka:flush` tick, while your server, your queue workers and `kafka:consume` run.
+- When the server, a queue worker or a consumer shuts down, after the requests, jobs and messages in progress finish.
+- Before a consumer stores or commits the offset of a message, so messages published while handling it are delivered before it is committed, and are not lost if the consumer crashes in between.
+- When you call `kafka.Flush(ctx)`.
+
+Laravel for Go applications are long running processes, so messages are not flushed when each request ends, as the PHP package does. One off commands don't run ticks: call `kafka.Flush(ctx)` before returning from them, or publish with `kafka.PublishSync`.
+
+When a flush still has undelivered messages after its retries, it returns a `*kafka.CouldNotPublishError`, and the `kafka.CouldNotPublishMessage` event is dispatched. A flush made by the tick reports the error through your application's error handler, since there is nothing left to return it to.
+
+A successful flush means every queued message was handled, not that every message was delivered. A message can still fail on its own, for instance when its topic does not exist or it is not acknowledged within the `message.timeout.ms` producer option. Each of those is logged, and the `kafka.MessageDeliveryFailed` event is dispatched, with the topic, partition, key, payload, error and id of the message:
+
+```go
+package listeners
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/mateusjunges/laravel-kafka-go"
+)
+
+func AlertUndeliveredMessage(ctx context.Context, e kafka.MessageDeliveryFailed) error {
+	slog.ErrorContext(ctx, "Kafka message not delivered.", "topic", e.Topic, "id", e.MessageID, "error", e.Err)
+
+	return nil
+}
+```
+
+Register the listener with `laravel.Listen(listeners.AlertUndeliveredMessage)` in `listeners.All`.
+
+### Synchronous publishing
+
+If you need to know that a message was delivered before moving on, use the `kafka.PublishSync` function. `Send` waits until Kafka acknowledges the message, and returns the reason it could not be delivered otherwise:
+
+```go
+err := kafka.PublishSync("topic-name").
+	WithBody(map[string]any{"order_id": 1}).
+	Send(ctx)
+```
+
+### Publishing using another connection
+
+Both functions use the default connection. To publish to another Kafka cluster, use the `kafka.Use` function:
+
+```go
+err := kafka.Use("analytics").
+	Publish("page-views").
+	WithBody(map[string]any{"path": "/"}).
+	Send(ctx)
+```
+
+See the [connections](/advanced-usage/connections) documentation to learn how to configure connections.

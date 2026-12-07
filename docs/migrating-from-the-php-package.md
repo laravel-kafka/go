@@ -1,4 +1,7 @@
-# Migrating from the PHP package
+---
+title: Migrating from the PHP package
+weight: 6
+---
 
 This package follows the API of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka) v3 closely, so most of the PHP documentation applies once you translate the names. This page maps the v3 PHP API to the Go one, and lists the places where the Go package differs. If your PHP application still uses v2, read the [v3 upgrade guide](https://github.com/mateusjunges/laravel-kafka/blob/master/docs/upgrade-guide.md) first: the Go package has the v3 behavior, such as named connections, asynchronous publishing and consumers that stop on failed messages.
 
@@ -31,6 +34,7 @@ Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` become
 | `new Message(...)` | `kafka.NewMessage()` and its `With` methods |
 | `php artisan kafka:consume OrdersConsumer` | `laravel kafka:consume orders` |
 | `php artisan kafka:restart-consumers` | `laravel kafka:restart-consumers` |
+| `php artisan make:kafka-consumer OrdersConsumer` | `laravel make:kafka-consumer Orders` |
 | `Kafka::fake()` | `kafkatest.New(t, client)` |
 | `Kafka::shouldReceiveMessages([...])` | `ShouldReceiveMessages(...)` on the fake |
 
@@ -41,7 +45,7 @@ There is no `config/kafka.php` file. The package reads the same environment vari
 | `config/kafka.php` | Go |
 | --- | --- |
 | `default` | `Config.Default` |
-| `connections` | `Config.Connections`, a map of `*kafka.ConnectionConfig` |
+| `connections` | `Config.Connections`, a map of `kafka.ConnectionConfig`, with `kafka.NewConnectionConfig(brokers)` for the defaults |
 | `connections.*.brokers`, `security_protocol`, `sasl`, `options` | `Brokers`, `SecurityProtocol`, `SASL`, `Options` |
 | `connections.*.producer.flush_timeout_ms`, `flush_retries`, `flush_retry_sleep_ms` | `Producer.FlushTimeout`, `Producer.FlushRetries`, `Producer.FlushRetrySleep`, as durations |
 | `connections.*.producer.serializer`, `options` | `Producer.Serializer`, an instance, and `Producer.Options` |
@@ -64,7 +68,14 @@ Message keys and header values are strings. Bodies are any value the serializer 
 
 ## Consumer classes become definitions
 
-A PHP consumer class extends `KafkaConsumer`. Here, a consumer is a type with a `Handle` method and a `ConsumerOptions` method, listed in `Config.Consumers`. There is no discovery and no `make:kafka-consumer` command: list each consumer explicitly, as Laravel for Go lists commands and listeners. Its name defaults to its type's name in kebab case, such as `store-order` for `StoreOrder`, where PHP uses the class name.
+A PHP consumer class extends `KafkaConsumer`. Here, a consumer is a type with a `Handle` method and a `ConsumerOptions` method, listed in the `All` list of your `consumers` package, which you give to `Config.Consumers`. There is no discovery: `make:kafka-consumer` writes the consumer and adds it to the list, as `make:command` and `make:job` do for commands and jobs. A consumer's name defaults to its type's name in kebab case, such as `store-order` for `StoreOrder`, where PHP uses the class name.
+
+| `KafkaConsumer` method | Go |
+| --- | --- |
+| `topics()`, `connection()`, `group()`, `retries()`, `backoff()`, `skipFailedMessages()`, `middleware()`, `name()` | The `Topics`, `Connection`, `Group`, `Retries`, `Backoff`, `SkipFailedMessages`, `Middleware` and `Name` fields of `ConsumerOptions` |
+| `dlq()` returning `true`, or a topic | `DLQ: true`, or `DLQTopic: "orders-dlq"` |
+| `failed()` | A `Failed(ctx, message, err) error` method, whose error is reported, as for a queued job |
+| `configure()` | A `Configure(builder *kafka.ConsumerBuilder)` method |
 
 Handlers return an error instead of throwing, and receive the context first:
 
@@ -78,7 +89,7 @@ A middleware is a function receiving the context, the message and the next step:
 func(ctx context.Context, message *kafka.ConsumerMessage, next kafka.Next) error
 ```
 
-`kafka:consume` traps `SIGINT` and `SIGTERM`, so the consumer finishes the message it handles before stopping, as the PHP consumer does with pcntl. `Consume(ctx)` also stops once `ctx` ends, with the `canceled` stop reason, which has no PHP equivalent.
+`kafka:consume` stops the way `queue:work` does: Ctrl+C and `SIGTERM` end the command's context, and the consumer stops once it handled the current message, with the `signal` stop reason. The handler receives a context that doesn't end with the command's, so the message is handled to the end, as queue workers finish their running jobs. `Consume(ctx)` behaves the same when you run a consumer yourself. The command prints a line for each message it handles, as `queue:work` prints each job.
 
 `stopWhenEmpty()` stops once every assigned partition was read up to its high watermark, rather than on the first poll that times out once partitions are assigned, so a slow fetch doesn't stop the consumer early.
 

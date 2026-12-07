@@ -1,0 +1,18 @@
+---
+title: Changelog
+weight: 5
+---
+
+All notable changes to Laravel Kafka for Go are documented on this page.
+
+## v0.1.0 (Unreleased)
+
+The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.
+
+`kafka.New` installs the package in an application. It reads the `default` connection from the same `KAFKA_*` variables as the PHP package, takes functions that change the configuration in code, refuses to start the application when the configuration is invalid, and registers the `kafka:consume`, `kafka:consumers`, `kafka:restart-consumers` and `make:kafka-consumer` commands and the `kafka:flush` tick.
+
+Messages are published with `kafka.Publish` and `kafka.PublishSync`, on the default connection or on another one with `kafka.Use`. Each connection has a single producer, flushed every second, on shutdown, before a consumer stores an offset, and with `kafka.Flush`. Pending messages have `WithKey`, `WithBody`, `WithHeaders`, `WithHeader`, `WithMessage`, `OnPartition`, `UsingSerializer` and `When`, and every message gets its id when it is created. Connections run transactions with retries, report the lag of consumer groups, and take delivery report, error, log and statistics callbacks.
+
+Consumers are types with `Handle` and `ConsumerOptions` methods, listed in `Config.Consumers`, with optional `Failed` and `Configure` methods. `kafka.NewConsumer` builds consumers in code, with names, middleware, dead letter queues, failed message retries with backoffs, skipping failed messages, failure callbacks, manual commits and custom committers, partition assignment, partition callbacks and offset resolvers, rebalance strategies, limits, and pausing and resuming partitions. A failed message stops the consumer, unless it goes to a dead letter queue or failed messages are skipped.
+
+The events of the PHP package are dispatched through the application's event dispatcher. `kafkatest.New` fakes every connection of an application, with the assertions of the PHP package, and faked consumers run the whole failure pipeline.
