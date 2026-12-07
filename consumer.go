@@ -631,8 +631,8 @@ func call(ctx context.Context, pipeline Next, message *ConsumerMessage) (err err
 
 // handleFailed handles a message that failed once its retries are used: it
 // is sent to the dead letter queue, skipped, or stops the consumer. The
-// failure callback can't change what happens to the message, so its panic is
-// reported instead of stopping the consumer.
+// failure callback can't change what happens to the message, so its error or
+// panic is reported instead of stopping the consumer.
 func (c *Consumer) handleFailed(ctx context.Context, message *ConsumerMessage, err error, record *ckafka.Message) error {
 	c.failure = err
 	laravel.Report(ctx, fmt.Errorf("kafka: the consumer %s failed to handle the message at offset %d of %s [%d]: %w", c.config.name, message.Offset, message.Topic, message.Partition, err))
@@ -666,7 +666,9 @@ func (c *Consumer) notifyFailure(ctx context.Context, message *ConsumerMessage, 
 		}
 	}()
 
-	c.config.onMessageFailed(ctx, message, err)
+	if err := c.config.onMessageFailed(ctx, message, err); err != nil {
+		laravel.Report(ctx, err)
+	}
 }
 
 // sendToDLQ sends a failed message to the dead letter queue, with its

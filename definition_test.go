@@ -35,8 +35,10 @@ func (s *StoreOrder) Handle(_ context.Context, message *kafka.ConsumerMessage, _
 	return s.fail
 }
 
-func (s *StoreOrder) Failed(_ context.Context, _ *kafka.ConsumerMessage, err error) {
+func (s *StoreOrder) Failed(_ context.Context, _ *kafka.ConsumerMessage, err error) error {
 	s.failed = append(s.failed, err)
+
+	return nil
 }
 
 func (*StoreOrder) Configure(builder *kafka.ConsumerBuilder) {

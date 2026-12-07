@@ -183,7 +183,11 @@ func TestAFailedMessageStopsTheConsumerWithoutCommittingIt(t *testing.T) {
 	consumer, err := kafka.NewConsumer("orders").
 		WithGroupID("orders").
 		UsingHandler(&recorder{failures: []error{failure}}).
-		OnMessageFailed(func(_ context.Context, _ *kafka.ConsumerMessage, err error) { failed = append(failed, err) }).
+		OnMessageFailed(func(_ context.Context, _ *kafka.ConsumerMessage, err error) error {
+			failed = append(failed, err)
+
+			return nil
+		}).
 		Build(client.Context())
 	if err != nil {
 		t.Fatal(err)

@@ -303,8 +303,8 @@ func (b *ConsumerBuilder) OnStopConsuming(callback func(ctx context.Context, con
 // OnMessageFailed sets a function that is called when a message is handled
 // as failed, once its retries are used, before it is sent to the dead letter
 // queue, skipped, or stops the consumer. It can't change what happens to the
-// message.
-func (b *ConsumerBuilder) OnMessageFailed(callback func(ctx context.Context, message *ConsumerMessage, err error)) *ConsumerBuilder {
+// message, so the error it returns is reported.
+func (b *ConsumerBuilder) OnMessageFailed(callback func(ctx context.Context, message *ConsumerMessage, err error) error) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.onMessageFailed = callback })
 }
 
@@ -414,7 +414,7 @@ type consumerConfig struct {
 	before          []func(ctx context.Context, consumer *Consumer)
 	after           []func(ctx context.Context, consumer *Consumer)
 	onStop          func(ctx context.Context, consumer *Consumer)
-	onMessageFailed func(ctx context.Context, message *ConsumerMessage, err error)
+	onMessageFailed func(ctx context.Context, message *ConsumerMessage, err error) error
 	onAssigned      func(ctx context.Context, partitions []TopicPartition, consumer *Consumer)
 	onRevoked       func(ctx context.Context, partitions []TopicPartition, consumer *Consumer)
 	resolveOffsets  func(ctx context.Context, partitions []TopicPartition) ([]TopicPartition, error)

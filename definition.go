@@ -78,9 +78,10 @@ type ConsumerOptions struct {
 // Failer is implemented by definitions notified when a message is handled as
 // failed, once its retries are used, before it is sent to the dead letter
 // queue, skipped, or stops the consumer. It can't change what happens to the
-// message.
+// message, so the error it returns is reported, as for a queued job's Failed
+// method.
 type Failer interface {
-	Failed(ctx context.Context, message *ConsumerMessage, err error)
+	Failed(ctx context.Context, message *ConsumerMessage, err error) error
 }
 
 // Configurer is implemented by definitions that change their consumer
