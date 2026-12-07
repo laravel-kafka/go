@@ -494,3 +494,18 @@ func consume(t *testing.T, ctx context.Context, builder *kafka.ConsumerBuilder) 
 		t.Fatal(err)
 	}
 }
+
+func TestConsumersAreNamedAfterTheirTopics(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, nil)
+
+	consumer, err := kafka.NewConsumer("orders", "payments").Build(client.Context())
+	if err != nil || consumer.Name() != "orders,payments" {
+		t.Errorf("got %v, %v", consumer.Name(), err)
+	}
+
+	consumer, err = kafka.NewConsumer().AssignPartitions(kafka.Partition("orders", 0), kafka.Partition("orders", 1)).Build(client.Context())
+	if err != nil || consumer.Name() != "orders" {
+		t.Errorf("got %v, %v", consumer.Name(), err)
+	}
+}

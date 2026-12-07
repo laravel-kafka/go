@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
@@ -512,16 +513,16 @@ func (cfg *consumerConfig) resolve() error {
 }
 
 // defaultConsumerName names a consumer after its topics, or the topics of
-// its partitions.
+// its partitions without any, separated by commas, as the PHP package does.
 func defaultConsumerName(topics []string, partitions []TopicPartition) string {
-	names := slices.Clone(topics)
-	for _, partition := range partitions {
-		if !slices.Contains(names, partition.Topic) {
+	names := topics
+	if len(names) == 0 {
+		for _, partition := range partitions {
 			names = append(names, partition.Topic)
 		}
 	}
 
-	return fmt.Sprint(names)
+	return strings.Join(slices.Compact(slices.Clone(names)), ",")
 }
 
 // configMap returns the librdkafka configuration of the consumer.
