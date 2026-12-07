@@ -40,7 +40,7 @@ func (cmd *consumeCommand) Flags(flags *flag.FlagSet) {
 // its running jobs.
 func (cmd *consumeCommand) Run(ctx context.Context, c *console.Console) error {
 	name := c.Args[0]
-	definition, ok := from(ctx).definition(name)
+	definition, ok := From(ctx).definition(name)
 	if !ok {
 		return fmt.Errorf("consumer `%s` isn't defined; `kafka:consumers` lists the consumers of `Config.Consumers`", name)
 	}
@@ -124,7 +124,7 @@ func (*consumersCommand) Name() string        { return "kafka:consumers" }
 func (*consumersCommand) Description() string { return "List the Kafka consumers" }
 
 func (*consumersCommand) Run(ctx context.Context, c *console.Console) error {
-	k := from(ctx)
+	k := From(ctx)
 	if len(k.config.Consumers) == 0 {
 		c.Info("No Kafka consumers are defined. Create one with `make:kafka-consumer`.")
 

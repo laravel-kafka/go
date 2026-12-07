@@ -107,7 +107,7 @@ func (p *PendingMessage) Send(ctx context.Context) error {
 		return errors.New("kafka: the message can't be published without a topic: pass one to Publish, or call OnTopic")
 	}
 
-	if state := from(ctx).fake.Load(); state != nil {
+	if state := From(ctx).fake.Load(); state != nil {
 		state.Record(message)
 
 		return nil

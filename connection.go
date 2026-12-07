@@ -39,7 +39,7 @@ func (c *Connection) PublishSync(topic string) *PendingMessage {
 // Flush waits until every message queued on the connection's producer is
 // delivered.
 func (c *Connection) Flush(ctx context.Context) error {
-	conn, err := from(ctx).connection(c.name)
+	conn, err := From(ctx).connection(c.name)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (c *Connection) Flush(ctx context.Context) error {
 // Producer returns the connection's producer, creating it on first use. Every
 // message published through the connection shares it.
 func (c *Connection) Producer(ctx context.Context) (*Producer, error) {
-	conn, err := from(ctx).connection(c.name)
+	conn, err := From(ctx).connection(c.name)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func PublishSync(topic string) *PendingMessage {
 // Flush waits until the messages queued on every connection's producer are
 // delivered.
 func Flush(ctx context.Context) error {
-	return from(ctx).flush(ctx)
+	return From(ctx).flush(ctx)
 }
 
 // connection is the state of a connection in one application.

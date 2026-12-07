@@ -430,8 +430,8 @@ type consumerConfig struct {
 // Build creates the consumer. It returns an error when the configuration is
 // invalid, such as a dead letter queue without a topic to name it after.
 func (b *ConsumerBuilder) Build(ctx context.Context) (*Consumer, error) {
-	m := from(ctx)
-	conn, err := m.connection(b.connection)
+	k := From(ctx)
+	conn, err := k.connection(b.connection)
 	if err != nil {
 		return nil, err
 	}
@@ -456,8 +456,8 @@ func (b *ConsumerBuilder) Build(ctx context.Context) (*Consumer, error) {
 	}
 
 	shared := &ConsumerBuilder{}
-	shared.WithMiddleware(m.config.ConsumerMiddleware...)
-	for _, configure := range m.config.ConfigureConsumers {
+	shared.WithMiddleware(k.config.ConsumerMiddleware...)
+	for _, configure := range k.config.ConfigureConsumers {
 		configure(shared)
 	}
 	for _, change := range slices.Concat(shared.changes, b.changes) {
@@ -468,7 +468,7 @@ func (b *ConsumerBuilder) Build(ctx context.Context) (*Consumer, error) {
 		return nil, err
 	}
 
-	return newConsumer(cfg, m), nil
+	return newConsumer(cfg, k), nil
 }
 
 // resolve fills in the defaults that depend on other settings, and checks

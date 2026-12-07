@@ -83,8 +83,3 @@ func From(ctx context.Context) *Kafka {
 func (k *Kafka) Config() *Config {
 	return &k.config
 }
-
-// from is From, for the package's own functions.
-func from(ctx context.Context) *Kafka {
-	return From(ctx)
-}

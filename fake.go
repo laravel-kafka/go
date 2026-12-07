@@ -16,7 +16,7 @@ type fakeState = fake.State[*Message, *ConsumerMessage]
 
 func init() {
 	fake.Install = func(ctx context.Context, state any) bool {
-		return from(ctx).fake.CompareAndSwap(nil, state.(*fakeState))
+		return From(ctx).fake.CompareAndSwap(nil, state.(*fakeState))
 	}
 }
 
