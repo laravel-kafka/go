@@ -225,7 +225,7 @@ func (p *Producer) handleEvents() {
 		case ckafka.Error:
 			reportError(p.ctx, p.config.OnError, KafkaErrorOccurred{Err: e, Connection: p.connection})
 		case *ckafka.Stats:
-			reportStatistics(p.ctx, p.config.OnStatistics, e.String(), p.connection)
+			reportStatistics(p.ctx, p.config.OnStatistics, StatisticsReported{Connection: p.connection}, e.String())
 		}
 	}
 }
@@ -287,13 +287,12 @@ func reportError(ctx context.Context, callback func(ctx context.Context, err err
 	dispatch(ctx, event)
 }
 
-func reportStatistics(ctx context.Context, callback func(ctx context.Context, statistics string), statistics, connection string) {
+func reportStatistics(ctx context.Context, callback func(ctx context.Context, statistics string), event StatisticsReported, statistics string) {
 	if callback != nil {
 		callback(ctx, statistics)
 	}
-	var decoded map[string]any
-	_ = json.Unmarshal([]byte(statistics), &decoded)
-	dispatch(ctx, StatisticsReported{Statistics: decoded, Connection: connection})
+	_ = json.Unmarshal([]byte(statistics), &event.Statistics)
+	dispatch(ctx, event)
 }
 
 func handleLogs(ctx context.Context, logs chan ckafka.LogEvent, callback func(ctx context.Context, log LogEvent)) {

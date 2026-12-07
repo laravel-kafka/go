@@ -63,6 +63,9 @@ type CouldNotPublishMessage struct {
 type KafkaErrorOccurred struct {
 	Err        error
 	Connection string
+	// Consumer is the consumer that reported the error, or nil when a
+	// producer reported it.
+	Consumer *Consumer
 }
 
 // StatisticsReported is dispatched with the statistics librdkafka emits every
@@ -70,6 +73,101 @@ type KafkaErrorOccurred struct {
 type StatisticsReported struct {
 	Statistics map[string]any
 	Connection string
+	// Consumer is the consumer that reported the statistics, or nil when a
+	// producer reported them.
+	Consumer *Consumer
+}
+
+// ConsumerStarting is dispatched when a consumer starts consuming.
+type ConsumerStarting struct {
+	Consumer *Consumer
+}
+
+// ConsumerStopped is dispatched when a consumer stops consuming, with the
+// reason it stopped, and the error it returned, if any.
+type ConsumerStopped struct {
+	Consumer *Consumer
+	Reason   StopReason
+	Err      error
+}
+
+// StartedConsumingMessage is dispatched when a consumer reads a message,
+// before deserializing it.
+type StartedConsumingMessage struct {
+	Message  *ConsumerMessage
+	Consumer *Consumer
+}
+
+// MessageConsumed is dispatched once the handler handled a message.
+type MessageConsumed struct {
+	Message  *ConsumerMessage
+	Consumer *Consumer
+}
+
+// RetryingMessage is dispatched before the handler is called again for a
+// message that failed.
+type RetryingMessage struct {
+	Message  *ConsumerMessage
+	Err      error
+	Consumer *Consumer
+}
+
+// MessageFailed is dispatched when a message is handled as failed, once its
+// retries are used, before it is sent to the dead letter queue, skipped, or
+// stops the consumer.
+type MessageFailed struct {
+	Message  *ConsumerMessage
+	Err      error
+	Consumer *Consumer
+}
+
+// MessageSkipped is dispatched when a failed message is skipped, without a
+// dead letter queue.
+type MessageSkipped struct {
+	Message  *ConsumerMessage
+	Err      error
+	Consumer *Consumer
+}
+
+// MessageSentToDLQ is dispatched when a failed message is sent to the dead
+// letter queue, with the payload, key and headers it was sent with.
+type MessageSentToDLQ struct {
+	Message  *ConsumerMessage
+	Err      error
+	Topic    string
+	Payload  []byte
+	Key      string
+	Headers  map[string]string
+	Consumer *Consumer
+}
+
+// PartitionsAssigned is dispatched when partitions are assigned to a consumer
+// on a rebalance.
+type PartitionsAssigned struct {
+	Consumer   *Consumer
+	Partitions []TopicPartition
+}
+
+// PartitionsRevoked is dispatched when partitions are revoked from a consumer
+// on a rebalance.
+type PartitionsRevoked struct {
+	Consumer   *Consumer
+	Partitions []TopicPartition
+}
+
+// OffsetsCommitted is dispatched when librdkafka commits the offsets of a
+// consumer.
+type OffsetsCommitted struct {
+	Consumer *Consumer
+	Offsets  []TopicPartition
+}
+
+// OffsetCommitFailed is dispatched when librdkafka fails to commit the
+// offsets of a consumer.
+type OffsetCommitFailed struct {
+	Consumer *Consumer
+	Offsets  []TopicPartition
+	Err      error
 }
 
 // dispatch dispatches an event of the package, reporting a listener's error

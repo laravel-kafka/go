@@ -56,7 +56,13 @@ func (c *cluster) app(configure func(cfg *kafka.Config), with ...laraveltest.Opt
 		conn := cfg.Connections["default"]
 		conn.Brokers = c.brokers()
 		conn.Producer.Options = map[string]any{}
-		conn.Consumer.Options = map[string]any{"auto.offset.reset": "earliest"}
+		// The mock cluster waits for the session to time out before letting a
+		// new member join a group that another member left.
+		conn.Consumer.Options = map[string]any{
+			"auto.offset.reset":     "earliest",
+			"session.timeout.ms":    3000,
+			"heartbeat.interval.ms": 500,
+		}
 		conn.Consumer.Timeout = 100 * time.Millisecond
 		if configure != nil {
 			configure(cfg)
@@ -102,7 +108,7 @@ func (c *cluster) read(topic string, count int) []*ckafka.Message {
 func (c *cluster) produce(topic string, messages ...*ckafka.Message) {
 	c.t.Helper()
 
-	producer, err := ckafka.NewProducer(&ckafka.ConfigMap{"bootstrap.servers": c.brokers()})
+	producer, err := ckafka.NewProducer(&ckafka.ConfigMap{"bootstrap.servers": c.brokers(), "go.delivery.reports": false})
 	if err != nil {
 		c.t.Fatal(err)
 	}
