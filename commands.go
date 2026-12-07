@@ -126,7 +126,7 @@ func (*consumersCommand) Description() string { return "List the Kafka consumers
 func (*consumersCommand) Run(ctx context.Context, c *console.Console) error {
 	k := from(ctx)
 	if len(k.config.Consumers) == 0 {
-		c.Info("No Kafka consumers are defined.")
+		c.Info("No Kafka consumers are defined. Create one with `make:kafka-consumer`.")
 
 		return nil
 	}

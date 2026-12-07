@@ -62,7 +62,12 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 		RunOnShutdown: true,
 		Run:           Flush,
 	})
-	app.Commands(&consumeCommand{}, &consumersCommand{}, &restartConsumersCommand{})
+	app.Commands(
+		&consumeCommand{},
+		&consumersCommand{},
+		&restartConsumersCommand{},
+		&makeConsumerCommand{},
+	)
 
 	return nil
 }
