@@ -55,7 +55,7 @@ func (cmd *consumeCommand) Run(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
-	consumer.observe = func(message *ConsumerMessage, outcome Outcome, took time.Duration, err error) {
+	consumer.observe = func(message *ConsumerMessage, outcome outcome, took time.Duration, err error) {
 		printMessage(c, message, outcome, took, err)
 	}
 
@@ -80,13 +80,13 @@ func (cmd *consumeCommand) Run(ctx context.Context, c *console.Console) error {
 
 // printMessage prints what happened to a message, as queue:work prints each
 // job. Failures are reported to the logs, so --quiet hides every line.
-func printMessage(c *console.Console, message *ConsumerMessage, outcome Outcome, took time.Duration, err error) {
+func printMessage(c *console.Console, message *ConsumerMessage, outcome outcome, took time.Duration, err error) {
 	if c.Verbosity == console.Quiet {
 		return
 	}
 
 	line := fmt.Sprintf("%s [%d] %d", message.Topic, message.Partition, message.Offset)
-	if outcome != Consumed {
+	if outcome != consumed {
 		line += " " + string(outcome)
 	}
 	line += "  " + c.Paint(console.Muted, elapsed(took))
@@ -95,9 +95,9 @@ func printMessage(c *console.Console, message *ConsumerMessage, outcome Outcome,
 	}
 
 	switch outcome {
-	case Consumed:
+	case consumed:
 		c.Success(line)
-	case Failed:
+	case failed:
 		c.Error(line)
 	default:
 		c.Warn(line)

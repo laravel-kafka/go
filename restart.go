@@ -25,10 +25,9 @@ const restartCacheKey = "laravel-kafka:consumer:restart"
 // forever, so it is long enough to never expire while a consumer runs.
 const restartSignalLifetime = 10 * 365 * 24 * time.Hour
 
-// RestartCacheKey returns the cache key storing when either every consumer,
-// for an empty name, or the consumers with the given name were asked to
-// restart.
-func RestartCacheKey(consumer string) string {
+// restartKey returns the cache key storing when either every consumer, for
+// an empty name, or the consumers with the given name were asked to restart.
+func restartKey(consumer string) string {
 	if consumer == "" {
 		return restartCacheKey
 	}
@@ -45,10 +44,10 @@ func RestartCacheKey(consumer string) string {
 func RestartConsumers(ctx context.Context, consumers ...string) error {
 	now := date.Now(ctx).UnixNano()
 	if len(consumers) == 0 {
-		return cache.Put(ctx, RestartCacheKey(""), now, restartSignalLifetime)
+		return cache.Put(ctx, restartKey(""), now, restartSignalLifetime)
 	}
 	for _, consumer := range consumers {
-		if err := cache.Put(ctx, RestartCacheKey(consumer), now, restartSignalLifetime); err != nil {
+		if err := cache.Put(ctx, restartKey(consumer), now, restartSignalLifetime); err != nil {
 			return err
 		}
 	}
@@ -59,7 +58,7 @@ func RestartConsumers(ctx context.Context, consumers ...string) error {
 // lastRestart returns the last time every consumer, or the consumers named
 // name, were asked to restart.
 func lastRestart(ctx context.Context, name string) (int64, error) {
-	restarts, err := cache.Many[int64](ctx, RestartCacheKey(""), RestartCacheKey(name))
+	restarts, err := cache.Many[int64](ctx, restartKey(""), restartKey(name))
 	if err != nil {
 		return 0, err
 	}

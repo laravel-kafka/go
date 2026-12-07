@@ -97,27 +97,27 @@ type Consumer struct {
 	stopping context.Context
 	// outcome is what happened to the message being handled, and failure
 	// why it failed, for observe.
-	outcome Outcome
+	outcome outcome
 	failure error
 	// observe is told about each message once it is handled, so kafka:consume
 	// can print it.
-	observe func(message *ConsumerMessage, outcome Outcome, took time.Duration, err error)
+	observe func(message *ConsumerMessage, outcome outcome, took time.Duration, err error)
 }
 
-// Outcome is what happened to a message a consumer read.
-type Outcome string
+// outcome is what happened to a message a consumer read.
+type outcome string
 
 // The outcomes of a message.
 const (
-	// Consumed means the handler handled the message.
-	Consumed Outcome = "consumed"
-	// SentToDLQ means the message failed, and was sent to the dead letter
+	// consumed means the handler handled the message.
+	consumed outcome = "consumed"
+	// sentToDLQ means the message failed, and was sent to the dead letter
 	// queue.
-	SentToDLQ Outcome = "sent to the dead letter queue"
-	// Skipped means the message failed, and was skipped.
-	Skipped Outcome = "skipped"
-	// Failed means the message failed, and stopped the consumer.
-	Failed Outcome = "failed"
+	sentToDLQ outcome = "sent to the dead letter queue"
+	// skipped means the message failed, and was skipped.
+	skipped outcome = "skipped"
+	// failed means the message failed, and stopped the consumer.
+	failed outcome = "failed"
 )
 
 func newConsumer(cfg *consumerConfig, k *Kafka) *Consumer {
@@ -581,7 +581,7 @@ func (c *Consumer) process(ctx context.Context, message *ConsumerMessage, record
 		handled := message.withAttempts(attempt)
 		err := call(ctx, pipeline, handled)
 		if err == nil {
-			c.outcome = Consumed
+			c.outcome = consumed
 			dispatch(ctx, MessageConsumed{Message: handled, Consumer: c})
 
 			return nil
@@ -641,16 +641,16 @@ func (c *Consumer) handleFailed(ctx context.Context, message *ConsumerMessage, e
 
 	switch {
 	case c.config.dlq != "":
-		c.outcome = SentToDLQ
+		c.outcome = sentToDLQ
 
 		return c.sendToDLQ(ctx, message, err, record)
 	case c.config.skipFailed != nil && c.config.skipFailed(err):
-		c.outcome = Skipped
+		c.outcome = skipped
 		dispatch(ctx, MessageSkipped{Message: message, Err: err, Consumer: c})
 
 		return nil
 	default:
-		c.outcome = Failed
+		c.outcome = failed
 
 		return &StoppedOnFailureError{Message: message, Err: err}
 	}

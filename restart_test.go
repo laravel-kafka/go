@@ -26,7 +26,8 @@ func TestTheRestartCommandStoresTheSignal(t *testing.T) {
 		AssertErrorOutputContains("Cache store `memory` only reaches this process.")
 	client.Command("kafka:restart-consumers store-order payments").AssertSuccessful().AssertErrorOutputContains("Restart signal sent to `store-order`, `payments`.")
 
-	for _, key := range []string{kafka.RestartCacheKey(""), kafka.RestartCacheKey("store-order")} {
+	// The keys of the PHP package, so either restarts the consumers of both.
+	for _, key := range []string{"laravel-kafka:consumer:restart", "laravel-kafka:consumer:restart:6bff2c58e3eb085c628b32874fe4cb7a29517c0a"} {
 		if _, ok, err := cache.Get[int64](client.Context(), key); !ok || err != nil {
 			t.Errorf("the key %s isn't stored: %v", key, err)
 		}
@@ -54,15 +55,6 @@ func TestConsumersStopWhenAskedToRestart(t *testing.T) {
 		}))
 
 	events.AssertDispatched(func(e kafka.ConsumerStopped) bool { return e.Reason == kafka.StopRestart })
-}
-
-func TestRestartKeysMatchThePHPPackage(t *testing.T) {
-	if got := kafka.RestartCacheKey("store-order"); got != "laravel-kafka:consumer:restart:6bff2c58e3eb085c628b32874fe4cb7a29517c0a" {
-		t.Errorf("got %s", got)
-	}
-	if got := kafka.RestartCacheKey(""); got != "laravel-kafka:consumer:restart" {
-		t.Errorf("got %s", got)
-	}
 }
 
 func TestTheRestartSignalNeedsACacheThatKeepsIt(t *testing.T) {
