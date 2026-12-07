@@ -679,7 +679,7 @@ func (c *Consumer) sendToDLQ(ctx context.Context, message *ConsumerMessage, fail
 	headers := maps.Clone(message.Headers)
 	headers["kafka_throwable_message"] = failure.Error()
 	headers["kafka_throwable_code"] = strconv.Itoa(int(errorCode(failure)))
-	headers["kafka_throwable_class_name"] = fmt.Sprintf("%T", failure)
+	headers["kafka_throwable_class_name"] = fmt.Sprintf("%T", rootCause(failure))
 	var extra DLQHeaders
 	if errors.As(failure, &extra) {
 		for name, value := range extra.DLQHeaders() {
@@ -729,6 +729,18 @@ func (c *Consumer) sendToDLQ(ctx context.Context, message *ConsumerMessage, fail
 	})
 
 	return nil
+}
+
+// rootCause returns the error that err wraps, through every layer, such as
+// the error a handler wrapped with fmt.Errorf.
+func rootCause(err error) error {
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
+	}
 }
 
 // storeOffset stores the offset of a handled message, which librdkafka

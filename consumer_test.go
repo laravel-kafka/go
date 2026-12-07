@@ -3,6 +3,7 @@ package kafka_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -247,7 +248,7 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 	cluster.produce("orders", values("2")...)
 	client := cluster.app(nil)
 	events := eventtest.New(client, eventtest.Only(kafka.MessageSentToDLQ{}))
-	handler := &recorder{failures: []error{missingCustomer{}}}
+	handler := &recorder{failures: []error{fmt.Errorf("storing the order: %w", missingCustomer{})}}
 
 	consume(t, client.Context(), kafka.NewConsumer("orders").UsingHandler(handler).WithDLQ().StopAfterMessages(2))
 
@@ -258,7 +259,7 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 	if string(dead.Key) != "1" || string(dead.Value) != `{"id":1}` || header(dead, "source") != "checkout" {
 		t.Errorf("got %+v", dead)
 	}
-	if header(dead, "kafka_throwable_message") != "the customer is missing" ||
+	if header(dead, "kafka_throwable_message") != "storing the order: the customer is missing" ||
 		header(dead, "kafka_throwable_class_name") != "kafka_test.missingCustomer" ||
 		header(dead, "customer_id") != "42" {
 		t.Errorf("got headers %v", dead.Headers)
