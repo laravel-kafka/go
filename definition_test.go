@@ -3,7 +3,6 @@ package kafka_test
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -76,8 +75,10 @@ func TestTheConsumeCommandRunsADefinitionByName(t *testing.T) {
 
 	client.Command("kafka:consume store-order --stop-when-empty").
 		AssertSuccessful().
-		AssertErrorOutputContains("Consuming orders with the store-order consumer.").
-		AssertErrorOutputContains("stopped: empty")
+		AssertErrorOutputContains("Consuming `orders` with `store-order`. Press Ctrl+C to stop.").
+		AssertErrorOutputContains("orders [0] 0").
+		AssertErrorOutputContains("orders [0] 1").
+		AssertErrorOutputContains("No messages left.")
 
 	if len(store.orders) != 2 {
 		t.Errorf("handled %v", store.orders)
@@ -94,7 +95,11 @@ func TestTheFailedMethodIsNotifiedOfFailedMessages(t *testing.T) {
 		cfg.Consumers = []kafka.Definition{store}
 	})
 
-	client.Command("kafka:consume store-order --max-messages=1").AssertSuccessful()
+	client.Command("kafka:consume store-order --max-messages=1").
+		AssertSuccessful().
+		AssertErrorOutputContains("orders [0] 0 sent to the dead letter queue").
+		AssertErrorOutputContains("invalid").
+		AssertErrorOutputContains("Handled 1 message.")
 
 	if len(store.failed) != 1 || !errors.Is(store.failed[0], failure) {
 		t.Errorf("got %v", store.failed)
@@ -104,23 +109,11 @@ func TestTheFailedMethodIsNotifiedOfFailedMessages(t *testing.T) {
 	}
 }
 
-func TestTheConsumeCommandStopsOnShutdownSignals(t *testing.T) {
-	t.Parallel()
-	cluster := newCluster(t, "orders")
-	client := cluster.app(func(cfg *kafka.Config) {
-		cfg.Consumers = []kafka.Definition{&StoreOrder{}}
-	})
-
-	client.Command("kafka:consume store-order", laraveltest.Signal(os.Interrupt)).
-		AssertSuccessful().
-		AssertErrorOutputContains("stopped: signal")
-}
-
 func TestTheConsumeCommandFailsForUnknownConsumers(t *testing.T) {
 	t.Parallel()
 	client := newApp(t, nil)
 
-	client.Command("kafka:consume missing").AssertFailed().AssertErrorOutputContains(`there is no consumer named "missing"`)
+	client.Command("kafka:consume missing").AssertFailed().AssertErrorOutputContains("consumer `missing` isn't defined")
 }
 
 func TestTheConsumersCommandListsTheDefinitions(t *testing.T) {

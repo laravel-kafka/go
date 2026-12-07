@@ -132,7 +132,7 @@ func TestFakedConsumersHandleTheGivenMessages(t *testing.T) {
 		&kafka.ConsumerMessage{Topic: "orders", Payload: []byte(`{"id":2,"total":200}`)},
 	)
 
-	client.Command("kafka:consume store-order").AssertSuccessful().AssertErrorOutputContains("stopped: empty")
+	client.Command("kafka:consume store-order").AssertSuccessful().AssertErrorOutputContains("No messages left.")
 
 	if fmt.Sprint(store.orders) != "[{1 100} {2 200}]" {
 		t.Errorf("handled %v", store.orders)

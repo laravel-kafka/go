@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -26,10 +25,9 @@ type StopReason string
 const (
 	// StopRequested means StopConsuming was called.
 	StopRequested StopReason = "requested"
-	// StopSignal means the process received a shutdown signal.
+	// StopSignal means the context given to Consume ended, as it does when
+	// kafka:consume receives SIGINT or SIGTERM.
 	StopSignal StopReason = "signal"
-	// StopCanceled means the context given to Consume ended.
-	StopCanceled StopReason = "canceled"
 	// StopRestart means kafka:restart-consumers asked the consumer to restart.
 	StopRestart StopReason = "restart"
 	// StopEmpty means there were no messages left, with StopWhenEmpty.
@@ -92,11 +90,35 @@ type Consumer struct {
 	stopRequested atomic.Bool
 	consumed      atomic.Int64
 	faked         bool
-	// signals are the shutdown signals the kafka:consume command traps. The
-	// consumer reads them itself, once it started, so a signal received
-	// while it starts isn't lost.
-	signals <-chan os.Signal
+
+	// stopping is the context given to Consume. When it ends, the consumer
+	// stops once the current message is handled, and stops waiting between
+	// retries.
+	stopping context.Context
+	// outcome is what happened to the message being handled, and failure
+	// why it failed, for observe.
+	outcome Outcome
+	failure error
+	// observe is told about each message once it is handled, so kafka:consume
+	// can print it.
+	observe func(message *ConsumerMessage, outcome Outcome, took time.Duration, err error)
 }
+
+// Outcome is what happened to a message a consumer read.
+type Outcome string
+
+// The outcomes of a message.
+const (
+	// Consumed means the handler handled the message.
+	Consumed Outcome = "consumed"
+	// SentToDLQ means the message failed, and was sent to the dead letter
+	// queue.
+	SentToDLQ Outcome = "sent to the dead letter queue"
+	// Skipped means the message failed, and was skipped.
+	Skipped Outcome = "skipped"
+	// Failed means the message failed, and stopped the consumer.
+	Failed Outcome = "failed"
+)
 
 func newConsumer(cfg *consumerConfig, k *Kafka) *Consumer {
 	return &Consumer{config: cfg, kafka: k}
@@ -161,8 +183,16 @@ func (c *Consumer) requestStop(reason StopReason) {
 // ctx ends, or when a message fails without a dead letter queue or skipping,
 // which returns a [*StoppedOnFailureError]. Closing the consumer when it
 // returns commits the stored offsets and leaves the consumer group.
+//
+// The message being handled when ctx ends is handled to the end, as queue
+// workers finish their running jobs: the handler receives a context that
+// carries ctx's values but doesn't end with it.
 func (c *Consumer) Consume(ctx context.Context) (err error) {
 	c.CancelStopConsume()
+	c.stopping = ctx
+	stopListening := context.AfterFunc(ctx, func() { c.requestStop(StopSignal) })
+	defer stopListening()
+	ctx = context.WithoutCancel(ctx)
 	dispatch(ctx, ConsumerStarting{Consumer: c})
 
 	defer func() {
@@ -195,9 +225,8 @@ func (c *Consumer) Consume(ctx context.Context) (err error) {
 			callback(ctx, c)
 		}
 		restart(ctx)
-		c.checkSignals()
 
-		if c.messageLimitReached() || c.timeLimitReached(started) || c.stopRequested.Load() || ctx.Err() != nil {
+		if c.messageLimitReached() || c.timeLimitReached(started) || c.stopRequested.Load() {
 			break
 		}
 	}
@@ -212,24 +241,12 @@ func (c *Consumer) stopped(ctx context.Context, started time.Time) {
 	switch {
 	case c.messageLimitReached():
 		c.requestStop(StopMessageLimit)
-	case ctx.Err() != nil:
-		c.requestStop(StopCanceled)
 	case c.timeLimitReached(started):
 		c.requestStop(StopTimeLimit)
 	}
 
 	if c.config.onStop != nil {
 		c.config.onStop(ctx, c)
-	}
-}
-
-// checkSignals stops the consumer once the process received a shutdown
-// signal.
-func (c *Consumer) checkSignals() {
-	select {
-	case <-c.signals:
-		c.requestStop(StopSignal)
-	default:
 	}
 }
 
@@ -490,19 +507,7 @@ func (c *Consumer) rebalance(ctx context.Context) ckafka.RebalanceCb {
 
 // execute handles a message read from Kafka, then stores its offset.
 func (c *Consumer) execute(ctx context.Context, record *ckafka.Message) error {
-	message := c.consumerMessage(record)
-	dispatch(ctx, StartedConsumingMessage{Message: message, Consumer: c})
-
-	body, err := c.config.deserializer.Deserialize(ctx, message)
-	if err != nil {
-		// A message that can't be deserialized fails without reaching the
-		// handler.
-		err = c.handleFailed(ctx, message, err, record)
-	} else {
-		message.Body = body
-		err = c.process(ctx, message, record)
-	}
-	if err != nil {
+	if err := c.handle(ctx, c.consumerMessage(record), record); err != nil {
 		return err
 	}
 
@@ -515,6 +520,33 @@ func (c *Consumer) execute(ctx context.Context, record *ckafka.Message) error {
 	}
 
 	return c.storeOffset(record)
+}
+
+// handle deserializes a message and passes it to the handler, reporting what
+// happened to it to observe. A message given to the fake, which has no
+// record, is only deserialized when it has a payload and no body.
+func (c *Consumer) handle(ctx context.Context, message *ConsumerMessage, record *ckafka.Message) error {
+	started := time.Now()
+	c.outcome, c.failure = "", nil
+	dispatch(ctx, StartedConsumingMessage{Message: message, Consumer: c})
+
+	var err error
+	if record != nil || (message.Body == nil && len(message.Payload) > 0) {
+		message.Body, err = c.config.deserializer.Deserialize(ctx, message)
+	}
+	if err != nil {
+		// A message that can't be deserialized fails without reaching the
+		// handler.
+		err = c.handleFailed(ctx, message, err, record)
+	} else {
+		err = c.process(ctx, message, record)
+	}
+
+	if c.observe != nil && c.outcome != "" {
+		c.observe(message, c.outcome, time.Since(started), c.failure)
+	}
+
+	return err
 }
 
 // consumerMessage builds the message given to the handler, with an id, from
@@ -549,6 +581,7 @@ func (c *Consumer) process(ctx context.Context, message *ConsumerMessage, record
 		handled := message.withAttempts(attempt)
 		err := call(ctx, pipeline, handled)
 		if err == nil {
+			c.outcome = Consumed
 			dispatch(ctx, MessageConsumed{Message: handled, Consumer: c})
 
 			return nil
@@ -556,7 +589,6 @@ func (c *Consumer) process(ctx context.Context, message *ConsumerMessage, record
 
 		retry := attempt <= c.config.retries &&
 			!c.stopRequested.Load() &&
-			ctx.Err() == nil &&
 			(c.config.retryWhen == nil || c.config.retryWhen(err))
 		if !retry {
 			return c.handleFailed(ctx, handled, err, record)
@@ -564,7 +596,7 @@ func (c *Consumer) process(ctx context.Context, message *ConsumerMessage, record
 
 		slog.WarnContext(ctx, "Retrying a Kafka message.", "consumer", c.config.name, "topic", handled.Topic, "partition", handled.Partition, "offset", handled.Offset, "attempt", attempt, "error", err)
 		dispatch(ctx, RetryingMessage{Message: handled, Err: err, Consumer: c})
-		if sleep(ctx, c.config.backoffBefore(attempt)) != nil {
+		if sleep(c.stopping, c.config.backoffBefore(attempt)) != nil {
 			return c.handleFailed(ctx, handled, err, record)
 		}
 	}
@@ -602,18 +634,24 @@ func call(ctx context.Context, pipeline Next, message *ConsumerMessage) (err err
 // failure callback can't change what happens to the message, so its panic is
 // reported instead of stopping the consumer.
 func (c *Consumer) handleFailed(ctx context.Context, message *ConsumerMessage, err error, record *ckafka.Message) error {
+	c.failure = err
 	laravel.Report(ctx, fmt.Errorf("kafka: the consumer %s failed to handle the message at offset %d of %s [%d]: %w", c.config.name, message.Offset, message.Topic, message.Partition, err))
 	dispatch(ctx, MessageFailed{Message: message, Err: err, Consumer: c})
 	c.notifyFailure(ctx, message, err)
 
 	switch {
 	case c.config.dlq != "":
+		c.outcome = SentToDLQ
+
 		return c.sendToDLQ(ctx, message, err, record)
 	case c.config.skipFailed != nil && c.config.skipFailed(err):
+		c.outcome = Skipped
 		dispatch(ctx, MessageSkipped{Message: message, Err: err, Consumer: c})
 
 		return nil
 	default:
+		c.outcome = Failed
+
 		return &StoppedOnFailureError{Message: message, Err: err}
 	}
 }

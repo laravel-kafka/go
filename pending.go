@@ -70,17 +70,18 @@ func (p *PendingMessage) UsingSerializer(serializer Serializer) *PendingMessage 
 	return p
 }
 
-// When applies change when condition is true, so a chain doesn't need an if:
+// When applies fn to the message only when condition is true, keeping
+// conditional changes inline:
 //
-//	kafka.Publish("orders").When(order.Priority, func(p *kafka.PendingMessage) {
-//		p.WithHeader("priority", "high")
+//	kafka.Publish("orders").When(order.Priority, func(p *kafka.PendingMessage) *kafka.PendingMessage {
+//		return p.WithHeader("priority", "high")
 //	})
-func (p *PendingMessage) When(condition bool, change func(p *PendingMessage)) *PendingMessage {
-	if condition {
-		change(p)
+func (p *PendingMessage) When(condition bool, fn func(p *PendingMessage) *PendingMessage) *PendingMessage {
+	if !condition {
+		return p
 	}
 
-	return p
+	return fn(p)
 }
 
 // Message returns the message that is published, with every change applied.

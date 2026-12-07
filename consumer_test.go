@@ -409,7 +409,7 @@ func TestConsumersStopWhenTheirContextEnds(t *testing.T) {
 
 	consume(t, ctx, kafka.NewConsumer("orders"))
 
-	events.AssertDispatched(func(e kafka.ConsumerStopped) bool { return e.Reason == kafka.StopCanceled })
+	events.AssertDispatched(func(e kafka.ConsumerStopped) bool { return e.Reason == kafka.StopSignal })
 }
 
 func TestConsumersCanBeStoppedFromTheirHandler(t *testing.T) {

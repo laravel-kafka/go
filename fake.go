@@ -39,8 +39,7 @@ func (c *Consumer) consumeFake(ctx context.Context, messages []*ConsumerMessage)
 	c.faked = true
 
 	for _, given := range messages {
-		c.checkSignals()
-		if c.messageLimitReached() || c.stopRequested.Load() || ctx.Err() != nil {
+		if c.messageLimitReached() || c.stopRequested.Load() {
 			break
 		}
 		for _, callback := range c.config.before {
@@ -48,19 +47,7 @@ func (c *Consumer) consumeFake(ctx context.Context, messages []*ConsumerMessage)
 		}
 		c.consumed.Add(1)
 
-		message := c.fakeMessage(given)
-		dispatch(ctx, StartedConsumingMessage{Message: message, Consumer: c})
-
-		var err error
-		if message.Body == nil && len(message.Payload) > 0 {
-			message.Body, err = c.config.deserializer.Deserialize(ctx, message)
-		}
-		if err != nil {
-			err = c.handleFailed(ctx, message, err, nil)
-		} else {
-			err = c.process(ctx, message, nil)
-		}
-		if err != nil {
+		if err := c.handle(ctx, c.fakeMessage(given), nil); err != nil {
 			return err
 		}
 
@@ -69,7 +56,7 @@ func (c *Consumer) consumeFake(ctx context.Context, messages []*ConsumerMessage)
 		}
 	}
 
-	if !c.messageLimitReached() && ctx.Err() == nil {
+	if !c.messageLimitReached() {
 		c.requestStop(StopEmpty)
 	}
 	c.stopped(ctx, time.Now())

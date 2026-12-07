@@ -359,13 +359,18 @@ func (b *ConsumerBuilder) OnStatistics(callback func(ctx context.Context, statis
 	return b.change(func(cfg *consumerConfig) { cfg.onStatistics = callback })
 }
 
-// When applies change when condition is true.
-func (b *ConsumerBuilder) When(condition bool, change func(b *ConsumerBuilder)) *ConsumerBuilder {
-	if condition {
-		change(b)
+// When applies fn to the builder only when condition is true, keeping
+// conditional configuration inline:
+//
+//	builder.When(debug, func(b *kafka.ConsumerBuilder) *kafka.ConsumerBuilder {
+//		return b.WithOption("debug", "consumer")
+//	})
+func (b *ConsumerBuilder) When(condition bool, fn func(b *ConsumerBuilder) *ConsumerBuilder) *ConsumerBuilder {
+	if !condition {
+		return b
 	}
 
-	return b
+	return fn(b)
 }
 
 func (b *ConsumerBuilder) change(change func(cfg *consumerConfig)) *ConsumerBuilder {
