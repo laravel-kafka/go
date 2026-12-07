@@ -116,7 +116,7 @@ func (k *Kafka) connection(name string) (*connection, error) {
 	if !ok {
 		return nil, fmt.Errorf("kafka: the connection %q is not configured: add it to Config.Connections, which has %s", name, joinNames(slices.Sorted(maps.Keys(k.config.Connections))))
 	}
-	conn := &connection{name: name, config: cfg, idKey: k.config.MessageIDKey}
+	conn := &connection{name: name, config: &cfg, idKey: k.config.MessageIDKey}
 	k.connections[name] = conn
 
 	return conn, nil

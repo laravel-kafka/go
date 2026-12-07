@@ -96,10 +96,6 @@ func TestAnInvalidConfigurationStopsTheApplication(t *testing.T) {
 			configure: func(cfg *kafka.Config) { cfg.Connections["analytics"] = kafka.NewConnectionConfig(" ") },
 			want:      `the Kafka connection "analytics" has no brokers`,
 		},
-		"nil connection": {
-			configure: func(cfg *kafka.Config) { cfg.Connections["analytics"] = nil },
-			want:      `the Kafka connection "analytics" is nil`,
-		},
 	}
 
 	for name, test := range tests {

@@ -24,7 +24,7 @@ type Config struct {
 	// Connections are the Kafka clusters the application talks to, by name.
 	// The environment configures the "default" connection, and you may add
 	// more in the functions given to [New].
-	Connections map[string]*ConnectionConfig
+	Connections map[string]ConnectionConfig
 	// MessageIDKey is the header holding the id of each message.
 	// MESSAGE_ID_KEY sets it, and it is "laravel-kafka::message-id" unless set.
 	MessageIDKey string
@@ -147,7 +147,7 @@ func configFromEnv(env *config.Env, appName string) Config {
 
 	return Config{
 		Default: env.String("KAFKA_CONNECTION", "default"),
-		Connections: map[string]*ConnectionConfig{
+		Connections: map[string]ConnectionConfig{
 			"default": {
 				Brokers:          env.String("KAFKA_BROKERS", "localhost:9092"),
 				SecurityProtocol: env.String("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT"),
@@ -182,8 +182,8 @@ func configFromEnv(env *config.Env, appName string) Config {
 //	kafka.New(func(cfg *kafka.Config) {
 //		cfg.Connections["analytics"] = kafka.NewConnectionConfig("analytics-kafka:9092")
 //	})
-func NewConnectionConfig(brokers string) *ConnectionConfig {
-	return &ConnectionConfig{
+func NewConnectionConfig(brokers string) ConnectionConfig {
+	return ConnectionConfig{
 		Brokers: brokers,
 		Options: map[string]any{},
 		Producer: ProducerConfig{
@@ -209,10 +209,7 @@ func (cfg *Config) validate() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Connections)) {
 		conn := cfg.Connections[name]
-		switch {
-		case conn == nil:
-			errs = append(errs, fmt.Errorf("the Kafka connection %q is nil: give it a *kafka.ConnectionConfig, such as kafka.NewConnectionConfig(brokers)", name))
-		case strings.TrimSpace(conn.Brokers) == "":
+		if strings.TrimSpace(conn.Brokers) == "" {
 			errs = append(errs, fmt.Errorf("the Kafka connection %q has no brokers: set its Brokers, or KAFKA_BROKERS for the default connection", name))
 		}
 	}

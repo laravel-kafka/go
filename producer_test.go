@@ -83,8 +83,10 @@ func TestMessagesThatCantBeDeliveredFailWhenSentSynchronously(t *testing.T) {
 func TestFlushingFailsWhenMessagesAreStillUndelivered(t *testing.T) {
 	cluster := newCluster(t, "orders")
 	client := cluster.app(func(cfg *kafka.Config) {
-		cfg.Connections["default"].Producer.FlushRetries = 2
-		cfg.Connections["default"].Producer.FlushTimeout = 50 * time.Millisecond
+		conn := cfg.Connections["default"]
+		conn.Producer.FlushRetries = 2
+		conn.Producer.FlushTimeout = 50 * time.Millisecond
+		cfg.Connections["default"] = conn
 	})
 	events := eventtest.New(client, eventtest.Only(kafka.CouldNotPublishMessage{}))
 	if err := cluster.mock.SetBrokerDown(1); err != nil {
@@ -127,11 +129,13 @@ func TestTheDeliveryReportCallbackReceivesEachReport(t *testing.T) {
 	cluster := newCluster(t, "orders")
 	var delivered atomic.Int32
 	client := cluster.app(func(cfg *kafka.Config) {
-		cfg.Connections["default"].OnDeliveryReport = func(_ context.Context, report kafka.DeliveryReport) {
+		conn := cfg.Connections["default"]
+		conn.OnDeliveryReport = func(_ context.Context, report kafka.DeliveryReport) {
 			if report.Err == nil && report.Topic == "orders" {
 				delivered.Add(1)
 			}
 		}
+		cfg.Connections["default"] = conn
 	})
 
 	if err := kafka.PublishSync("orders").WithBody(1).Send(client.Context()); err != nil {

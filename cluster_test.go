@@ -64,6 +64,7 @@ func (c *cluster) app(configure func(cfg *kafka.Config), with ...laraveltest.Opt
 			"heartbeat.interval.ms": 500,
 		}
 		conn.Consumer.Timeout = 100 * time.Millisecond
+		cfg.Connections["default"] = conn
 		if configure != nil {
 			configure(cfg)
 		}
