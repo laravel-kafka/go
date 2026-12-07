@@ -194,3 +194,19 @@ func TestConnectionsMustBeConfigured(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestAnIDSetInTheHeaderIsTheMessageID(t *testing.T) {
+	cluster := newCluster(t, "orders")
+	client := cluster.app(nil)
+	events := eventtest.New(client, eventtest.Only(kafka.MessageDelivered{}))
+
+	err := kafka.PublishSync("orders").WithHeader("laravel-kafka::message-id", "operation-42").WithBody(1).Send(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	events.AssertDispatched(func(e kafka.MessageDelivered) bool { return e.MessageID == "operation-42" })
+	if got := header(cluster.read("orders", 1)[0], "laravel-kafka::message-id"); got != "operation-42" {
+		t.Errorf("sent the id %q", got)
+	}
+}

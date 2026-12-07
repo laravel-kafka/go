@@ -126,6 +126,11 @@ func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer
 }
 
 func (p *Producer) produce(ctx context.Context, message *Message, serializer Serializer, delivery chan ckafka.Event) error {
+	// An id set in the message id header, such as one that already identifies
+	// the operation in the application, is the message's id.
+	if id, ok := message.Header(p.idKey); ok && id != message.ID() {
+		message = message.clone().WithID(id)
+	}
 	dispatch(ctx, PublishingMessage{Message: message, Connection: p.connection})
 
 	if serializer == nil {
