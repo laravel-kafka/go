@@ -175,6 +175,7 @@ func (c *Consumer) Consume(ctx context.Context) (err error) {
 	}
 
 	started := time.Now()
+	restart := c.restartChecker(ctx)
 	for {
 		for _, callback := range c.config.before {
 			callback(ctx, c)
@@ -185,6 +186,8 @@ func (c *Consumer) Consume(ctx context.Context) (err error) {
 		for _, callback := range c.config.after {
 			callback(ctx, c)
 		}
+		restart(ctx)
+
 		if c.messageLimitReached() || c.timeLimitReached(started) || c.stopRequested.Load() || ctx.Err() != nil {
 			break
 		}
