@@ -20,8 +20,11 @@ func TestTheRestartCommandStoresTheSignal(t *testing.T) {
 	t.Parallel()
 	client := newApp(t, nil, memoryCache())
 
-	client.Command("kafka:restart-consumers").AssertSuccessful().AssertErrorOutputContains("restart signal sent")
-	client.Command("kafka:restart-consumers store-order").AssertSuccessful().AssertErrorOutputContains("sent to: store-order")
+	client.Command("kafka:restart-consumers").
+		AssertSuccessful().
+		AssertErrorOutputContains("Restart signal sent.").
+		AssertErrorOutputContains("Cache store `memory` only reaches this process.")
+	client.Command("kafka:restart-consumers store-order payments").AssertSuccessful().AssertErrorOutputContains("Restart signal sent to `store-order`, `payments`.")
 
 	for _, key := range []string{kafka.RestartCacheKey(""), kafka.RestartCacheKey("store-order")} {
 		if _, ok, err := cache.Get[int64](client.Context(), key); !ok || err != nil {
@@ -60,4 +63,11 @@ func TestRestartKeysMatchThePHPPackage(t *testing.T) {
 	if got := kafka.RestartCacheKey(""); got != "laravel-kafka:consumer:restart" {
 		t.Errorf("got %s", got)
 	}
+}
+
+func TestTheRestartSignalNeedsACacheThatKeepsIt(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, nil, laraveltest.Env(map[string]string{"CACHE_STORE": "discard"}))
+
+	client.Command("kafka:restart-consumers").AssertFailed().AssertErrorOutputContains("keeps nothing, so no consumer would see this")
 }

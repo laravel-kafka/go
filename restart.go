@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"go.laravel.com/cache"
+	"go.laravel.com/config"
 	"go.laravel.com/console"
 	"go.laravel.com/date"
 
@@ -107,21 +109,30 @@ func (*restartConsumersCommand) Name() string        { return "kafka:restart-con
 func (*restartConsumersCommand) Description() string { return "Restart Kafka consumers" }
 
 func (*restartConsumersCommand) Arguments() []laravel.Argument {
-	return []laravel.Argument{
-		{Name: "consumers", Description: "The names of the consumers to restart, or every consumer when none is given", Many: true},
-	}
+	return []laravel.Argument{{
+		Name:        "CONSUMER",
+		Description: "The consumers to restart; omit them to restart every consumer",
+		Many:        true,
+	}}
 }
 
-func (*restartConsumersCommand) Run(ctx context.Context, cli *console.Console) error {
-	if err := RestartConsumers(ctx, cli.Args...); err != nil {
+func (*restartConsumersCommand) Run(ctx context.Context, c *console.Console) error {
+	switch cache.From(ctx).Store().(type) {
+	case cache.DiscardStore, *cache.DiscardStore:
+		return fmt.Errorf("cache store `%s` keeps nothing, so no consumer would see this; set `CACHE_STORE` to a shared store, such as `database`", config.From(ctx).Cache.Store)
+	case *cache.MemoryStore:
+		c.Warnf("Cache store `%s` only reaches this process. Set `CACHE_STORE` to a shared store, such as `database`.", config.From(ctx).Cache.Store)
+	}
+
+	if err := RestartConsumers(ctx, c.Args...); err != nil {
 		return err
 	}
-	if len(cli.Args) == 0 {
-		cli.Success("Kafka consumers restart signal sent.")
+	if len(c.Args) == 0 {
+		c.Success("Restart signal sent.")
 
 		return nil
 	}
-	cli.Successf("Kafka consumers restart signal sent to: %s.", strings.Join(cli.Args, ", "))
+	c.Successf("Restart signal sent to `%s`.", strings.Join(c.Args, "`, `"))
 
 	return nil
 }
