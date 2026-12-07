@@ -1,6 +1,7 @@
 package kafka
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -52,6 +53,19 @@ type ConnectionConfig struct {
 	Producer ProducerConfig
 	// Consumer configures the consumers of the connection.
 	Consumer ConsumerConfig
+
+	// OnDeliveryReport is called with the delivery report of each message the
+	// connection's producer publishes.
+	OnDeliveryReport func(ctx context.Context, report DeliveryReport)
+	// OnError is called with the errors librdkafka reports that aren't tied to
+	// a message, such as brokers that can't be reached.
+	OnError func(ctx context.Context, err error)
+	// OnLog receives the log lines of librdkafka, instead of librdkafka
+	// writing them to standard error.
+	OnLog func(ctx context.Context, log LogEvent)
+	// OnStatistics receives the JSON statistics librdkafka emits every
+	// statistics.interval.ms, when that option is set.
+	OnStatistics func(ctx context.Context, statistics string)
 }
 
 // SASL holds the credentials of a connection.

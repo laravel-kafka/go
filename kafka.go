@@ -2,6 +2,8 @@ package kafka
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	laravel "go.laravel.com"
 )
@@ -36,6 +38,12 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 	}
 
 	app.Services(newManager(cfg))
+	app.Ticks(laravel.Tick{
+		Name:          "kafka:flush",
+		Every:         time.Second,
+		RunOnShutdown: true,
+		Run:           Flush,
+	})
 
 	return nil
 }
@@ -45,10 +53,13 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 // a service, so tests running in parallel never share producers or fakes.
 type manager struct {
 	config Config
+
+	mu          sync.Mutex
+	connections map[string]*connection
 }
 
 func newManager(cfg Config) *manager {
-	return &manager{config: cfg}
+	return &manager{config: cfg, connections: map[string]*connection{}}
 }
 
 // from returns the manager of the application ctx carries. It panics when the

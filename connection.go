@@ -1,0 +1,174 @@
+package kafka
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+)
+
+// Connection is a connection to one of the Kafka clusters of
+// [Config.Connections]. Get one with [Use]. It is only a name until a method
+// receives the application's context, so you may keep it in a variable.
+type Connection struct {
+	name string
+}
+
+// Use returns the connection with the given name, or the default connection
+// for an empty name:
+//
+//	err := kafka.Use("analytics").Publish("page-views").WithBody(view).Send(ctx)
+func Use(name string) *Connection {
+	return &Connection{name: name}
+}
+
+// Publish starts a message to the given topic, queued on the connection's
+// producer when sent, and delivered in the background.
+func (c *Connection) Publish(topic string) *PendingMessage {
+	return newPendingMessage(c, topic, false)
+}
+
+// PublishSync starts a message to the given topic, which Send waits for Kafka
+// to acknowledge.
+func (c *Connection) PublishSync(topic string) *PendingMessage {
+	return newPendingMessage(c, topic, true)
+}
+
+// Flush waits until every message queued on the connection's producer is
+// delivered.
+func (c *Connection) Flush(ctx context.Context) error {
+	conn, err := from(ctx).connection(c.name)
+	if err != nil {
+		return err
+	}
+
+	return conn.flush(ctx)
+}
+
+// Producer returns the connection's producer, creating it on first use. Every
+// message published through the connection shares it.
+func (c *Connection) Producer(ctx context.Context) (*Producer, error) {
+	conn, err := from(ctx).connection(c.name)
+	if err != nil {
+		return nil, err
+	}
+
+	return conn.producer(ctx)
+}
+
+// Publish starts a message to the given topic on the default connection. The
+// message is queued on the connection's producer when sent, and delivered in
+// the background:
+//
+//	err := kafka.Publish("orders").WithKey("42").WithBody(order).Send(ctx)
+//
+// Queued messages are flushed every second while the server, queue workers
+// and consumers run, when they shut down, before a consumer stores the offset
+// of a message, and when you call [Flush]. In a one-off command, call [Flush]
+// before returning, or use [PublishSync].
+func Publish(topic string) *PendingMessage {
+	return Use("").Publish(topic)
+}
+
+// PublishSync starts a message to the given topic on the default connection,
+// which Send waits for Kafka to acknowledge.
+func PublishSync(topic string) *PendingMessage {
+	return Use("").PublishSync(topic)
+}
+
+// Flush waits until the messages queued on every connection's producer are
+// delivered.
+func Flush(ctx context.Context) error {
+	return from(ctx).flush(ctx)
+}
+
+// connection is the state of a connection in one application.
+type connection struct {
+	name   string
+	config *ConnectionConfig
+	idKey  string
+
+	mu     sync.Mutex
+	client *Producer
+}
+
+// connection returns the named connection, or the default one for an empty
+// name.
+func (m *manager) connection(name string) (*connection, error) {
+	if name == "" {
+		name = m.config.Default
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if conn, ok := m.connections[name]; ok {
+		return conn, nil
+	}
+	cfg, ok := m.config.Connections[name]
+	if !ok {
+		return nil, fmt.Errorf("kafka: the connection %q is not configured: add it to Config.Connections, which has %s", name, joinNames(slices.Sorted(maps.Keys(m.config.Connections))))
+	}
+	conn := &connection{name: name, config: cfg, idKey: m.config.MessageIDKey}
+	m.connections[name] = conn
+
+	return conn, nil
+}
+
+// flush flushes the producers of every connection that has one.
+func (m *manager) flush(ctx context.Context) error {
+	m.mu.Lock()
+	connections := slices.Collect(maps.Values(m.connections))
+	m.mu.Unlock()
+
+	var errs []error
+	for _, conn := range connections {
+		errs = append(errs, conn.flush(ctx))
+	}
+
+	return errors.Join(errs...)
+}
+
+// producer returns the connection's producer, creating it on first use.
+func (c *connection) producer(ctx context.Context) (*Producer, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.client != nil {
+		return c.client, nil
+	}
+	producer, err := newProducer(ctx, c.name, c.config, c.idKey)
+	if err != nil {
+		return nil, err
+	}
+	c.client = producer
+
+	return producer, nil
+}
+
+// flush flushes the connection's producer, if it has one.
+func (c *connection) flush(ctx context.Context) error {
+	c.mu.Lock()
+	producer := c.client
+	c.mu.Unlock()
+
+	if producer == nil {
+		return nil
+	}
+
+	return producer.Flush(ctx)
+}
+
+func joinNames(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = fmt.Sprintf("%q", name)
+	}
+
+	return fmt.Sprint(quoted)
+}

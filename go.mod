@@ -3,6 +3,7 @@ module github.com/mateusjunges/laravel-kafka-go
 go 1.27.4
 
 require (
+	github.com/confluentinc/confluent-kafka-go/v2 v2.16.1
 	github.com/google/uuid v1.6.0
 	go.laravel.com v0.2.0
 )
