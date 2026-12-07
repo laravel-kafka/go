@@ -56,14 +56,15 @@ func (e *StoppedOnFailureError) Error() string {
 
 func (e *StoppedOnFailureError) Unwrap() error { return e.Err }
 
-// PanicError is the error of a handler that panicked.
+// PanicError is the error of a handler, middleware or callback that
+// panicked.
 type PanicError struct {
 	Value any
 	Stack []byte
 }
 
 func (e *PanicError) Error() string {
-	return fmt.Sprintf("kafka: the handler panicked: %v", e.Value)
+	return fmt.Sprintf("kafka: panic: %v", e.Value)
 }
 
 // DLQHeaders is implemented by errors that add headers to the messages they
@@ -440,7 +441,16 @@ func (c *Consumer) offsetsCommitted(ctx context.Context, offsets []TopicPartitio
 // cooperative rebalancing, partitions are added to and removed from the
 // assignment, instead of replacing it.
 func (c *Consumer) rebalance(ctx context.Context) ckafka.RebalanceCb {
-	return func(client *ckafka.Consumer, event ckafka.Event) error {
+	return func(client *ckafka.Consumer, event ckafka.Event) (err error) {
+		// A callback that panics is reported, and librdkafka assigns the
+		// partitions itself, instead of the panic ending the process.
+		defer func() {
+			if r := recover(); r != nil {
+				err = &PanicError{Value: r, Stack: debug.Stack()}
+				laravel.Report(ctx, fmt.Errorf("kafka: a rebalance callback of the consumer %s panicked: %w", c.config.name, err))
+			}
+		}()
+
 		cooperative := c.config.usesCooperativeRebalancing()
 
 		switch e := event.(type) {

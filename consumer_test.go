@@ -510,3 +510,20 @@ func TestConsumersAreNamedAfterTheirTopics(t *testing.T) {
 		t.Errorf("got %v, %v", consumer.Name(), err)
 	}
 }
+
+func TestAPanicInARebalanceCallbackIsReported(t *testing.T) {
+	t.Parallel()
+	cluster := newCluster(t, "orders")
+	cluster.produce("orders", values("1")...)
+	client := cluster.app(nil)
+	handler := &recorder{}
+
+	consume(t, client.Context(), kafka.NewConsumer("orders").
+		OnPartitionsAssigned(func(context.Context, []kafka.TopicPartition, *kafka.Consumer) { panic("boom") }).
+		UsingHandler(handler).
+		StopAfterMessages(1))
+
+	if len(handler.messages) != 1 {
+		t.Errorf("handled %d messages, want the consumer to carry on", len(handler.messages))
+	}
+}
