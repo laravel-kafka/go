@@ -1,0 +1,173 @@
+package kafka
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"time"
+
+	"go.laravel.com/str"
+)
+
+// Definition is a consumer an application lists in [Config.Consumers], which
+// kafka:consume runs by name. It is the Go counterpart of the consumer
+// classes of the PHP package: a type with a Handle method, and a
+// ConsumerOptions method returning its settings:
+//
+//	type StoreOrder struct{}
+//
+//	func (StoreOrder) ConsumerOptions() kafka.ConsumerOptions {
+//		return kafka.ConsumerOptions{
+//			Topics:  []string{"orders"},
+//			Group:   "orders",
+//			Retries: 3,
+//			Backoff: []time.Duration{time.Second, 5 * time.Second},
+//			DLQ:     true,
+//		}
+//	}
+//
+//	func (StoreOrder) Handle(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+//		order, err := kafka.BodyAs[Order](message)
+//		if err != nil {
+//			return err
+//		}
+//
+//		return model.Create(ctx, &order)
+//	}
+//
+// A definition may also have a Failed method, notified when a message is
+// handled as failed, and a Configure method, which receives the consumer
+// builder for everything ConsumerOptions doesn't cover. See [Failer] and
+// [Configurer].
+type Definition interface {
+	Handler
+	ConsumerOptions() ConsumerOptions
+}
+
+// ConsumerOptions are the settings of a [Definition].
+type ConsumerOptions struct {
+	// Name identifies the consumer in kafka:consume, in events, and when
+	// restarting it. It is the kebab case name of the definition's type
+	// unless set, such as store-order for StoreOrder.
+	Name string
+	// Topics are the topics to consume.
+	Topics []string
+	// Connection is the connection to consume from, or the default one.
+	Connection string
+	// Group is the consumer group, or the connection's.
+	Group string
+	// Retries is how many times a failed message is retried before it is
+	// handled as failed.
+	Retries int
+	// Backoff is how long to wait before each retry, the last one repeating
+	// for the remaining retries.
+	Backoff []time.Duration
+	// DLQ sends failed messages to a dead letter queue named after the first
+	// topic followed by "-dlq".
+	DLQ bool
+	// DLQTopic sends failed messages to the given dead letter queue.
+	DLQTopic string
+	// SkipFailedMessages skips failed messages when there is no dead letter
+	// queue, instead of stopping the consumer.
+	SkipFailedMessages bool
+	// Middleware are the middleware the messages go through.
+	Middleware []Middleware
+}
+
+// Failer is implemented by definitions notified when a message is handled as
+// failed, once its retries are used, before it is sent to the dead letter
+// queue, skipped, or stops the consumer. It can't change what happens to the
+// message.
+type Failer interface {
+	Failed(ctx context.Context, message *ConsumerMessage, err error)
+}
+
+// Configurer is implemented by definitions that change their consumer
+// builder, for anything ConsumerOptions doesn't cover, such as manual commits
+// or librdkafka options.
+type Configurer interface {
+	Configure(builder *ConsumerBuilder)
+}
+
+// ConsumerFor returns the builder of a definition, with its options applied,
+// so code of your own can run it:
+//
+//	consumer, err := kafka.ConsumerFor(consumers.StoreOrder{}).StopAfterMessages(10).Build(ctx)
+func ConsumerFor(definition Definition) *ConsumerBuilder {
+	options := definition.ConsumerOptions()
+
+	builder := Use(options.Connection).
+		Consumer(options.Topics...).
+		WithName(definitionName(definition)).
+		UsingHandler(definition).
+		RetryFailedMessages(options.Retries, options.Backoff...).
+		WithMiddleware(options.Middleware...)
+	if options.Group != "" {
+		builder.WithGroupID(options.Group)
+	}
+	switch {
+	case options.DLQTopic != "":
+		builder.WithDLQTopic(options.DLQTopic)
+	case options.DLQ:
+		builder.WithDLQ()
+	}
+	if options.SkipFailedMessages {
+		builder.SkipFailedMessages()
+	}
+	if failer, ok := definition.(Failer); ok {
+		builder.OnMessageFailed(failer.Failed)
+	}
+	if configurer, ok := definition.(Configurer); ok {
+		configurer.Configure(builder)
+	}
+
+	return builder
+}
+
+// definitionName returns the name of a definition.
+func definitionName(definition Definition) string {
+	if name := definition.ConsumerOptions().Name; name != "" {
+		return name
+	}
+	t := reflect.TypeOf(definition)
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	return str.Kebab(t.Name())
+}
+
+// definition returns the consumer definition with the given name.
+func (m *manager) definition(name string) (Definition, bool) {
+	for _, definition := range m.config.Consumers {
+		if definitionName(definition) == name {
+			return definition, true
+		}
+	}
+
+	return nil, false
+}
+
+// validateConsumers reports definitions sharing a name, or without one.
+func validateConsumers(definitions []Definition) error {
+	var errs []error
+	seen := map[string]bool{}
+	for _, definition := range definitions {
+		if definition == nil {
+			errs = append(errs, errors.New("a Kafka consumer in Config.Consumers is nil"))
+
+			continue
+		}
+		name := definitionName(definition)
+		switch {
+		case name == "":
+			errs = append(errs, fmt.Errorf("the Kafka consumer %T has no name: set ConsumerOptions.Name", definition))
+		case seen[name]:
+			errs = append(errs, fmt.Errorf("two Kafka consumers are named %q: give one of them another ConsumerOptions.Name", name))
+		}
+		seen[name] = true
+	}
+
+	return errors.Join(errs...)
+}

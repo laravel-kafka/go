@@ -28,6 +28,8 @@ type Config struct {
 	// MessageIDKey is the header holding the id of each message.
 	// MESSAGE_ID_KEY sets it, and it is "laravel-kafka::message-id" unless set.
 	MessageIDKey string
+	// Consumers are the consumers kafka:consume runs by name.
+	Consumers []Definition
 	// ConsumerMiddleware are the middleware every consumer's messages go
 	// through, before the consumer's own middleware.
 	ConsumerMiddleware []Middleware

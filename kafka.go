@@ -2,6 +2,7 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -33,7 +34,7 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 	for _, change := range k.configure {
 		change(&cfg)
 	}
-	if err := cfg.validate(); err != nil {
+	if err := errors.Join(cfg.validate(), validateConsumers(cfg.Consumers)); err != nil {
 		return err
 	}
 
@@ -44,6 +45,7 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 		RunOnShutdown: true,
 		Run:           Flush,
 	})
+	app.Commands(&consumeCommand{}, &consumersCommand{})
 
 	return nil
 }
