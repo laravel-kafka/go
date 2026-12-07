@@ -36,7 +36,11 @@ func (c *Connection) Transaction(ctx context.Context, fn func(ctx context.Contex
 // time, and messages published through it by other goroutines while a
 // transaction runs belong to the transaction.
 func (c *Connection) TransactionWithAttempts(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
-	conn, err := from(ctx).connection(c.name)
+	m := from(ctx)
+	if m.fake.Load() != nil {
+		return fn(ctx)
+	}
+	conn, err := m.connection(c.name)
 	if err != nil {
 		return err
 	}

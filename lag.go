@@ -33,7 +33,11 @@ type PartitionLag struct {
 // consumers aren't rebalanced. It waits up to ten seconds for Kafka, or until
 // ctx ends.
 func (c *Connection) Lag(ctx context.Context, groupID string, topics ...string) ([]PartitionLag, error) {
-	conn, err := from(ctx).connection(c.name)
+	m := from(ctx)
+	if m.fake.Load() != nil {
+		return nil, nil
+	}
+	conn, err := m.connection(c.name)
 	if err != nil {
 		return nil, err
 	}

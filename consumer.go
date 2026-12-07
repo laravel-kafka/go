@@ -170,6 +170,9 @@ func (c *Consumer) Consume(ctx context.Context) (err error) {
 		dispatch(ctx, ConsumerStopped{Consumer: c, Reason: reason, Err: err})
 	}()
 
+	if messages, ok := c.manager.fakeMessages(); ok {
+		return c.consumeFake(ctx, messages)
+	}
 	if err := c.open(ctx); err != nil {
 		return err
 	}
@@ -630,7 +633,7 @@ func (c *Consumer) sendToDLQ(ctx context.Context, message *ConsumerMessage, fail
 		}
 	}
 
-	payload, key := message.Payload, []byte(message.Key)
+	payload, key := fakePayload(message), []byte(message.Key)
 	if record != nil {
 		payload, key = record.Value, record.Key
 	}

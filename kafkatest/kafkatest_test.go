@@ -1,0 +1,200 @@
+package kafkatest_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/eventtest"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+
+	"github.com/mateusjunges/laravel-kafka-go"
+	"github.com/mateusjunges/laravel-kafka-go/kafkatest"
+)
+
+type order struct {
+	ID    int `json:"id"`
+	Total int `json:"total"`
+}
+
+// StoreOrder records the orders it handles.
+type StoreOrder struct {
+	mu     sync.Mutex
+	orders []order
+	fail   error
+}
+
+func (*StoreOrder) ConsumerOptions() kafka.ConsumerOptions {
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, Retries: 1, DLQ: true}
+}
+
+func (s *StoreOrder) Handle(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
+	o, err := kafka.BodyAs[order](message)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.orders = append(s.orders, o)
+
+	return s.fail
+}
+
+func newApp(t *testing.T, store *StoreOrder) *laraveltest.Client {
+	t.Helper()
+
+	return laraveltest.New(t, laravel.Options{
+		Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config) {
+			cfg.Consumers = []kafka.Definition{store}
+		})},
+		Routes: laravel.Routes{
+			Bare: func(route *routing.Router, _ *config.Config) {
+				route.Post("/orders", func(r *web.Request) *web.Response {
+					err := kafka.Publish("orders").WithKey("1").WithBody(order{ID: 1, Total: 2500}).Send(r)
+					if err != nil {
+						return web.Fail(err)
+					}
+
+					return web.Text("ok")
+				})
+			},
+		},
+	})
+}
+
+func TestPublishedMessagesAreRecorded(t *testing.T) {
+	client := newApp(t, &StoreOrder{})
+	published := kafkatest.New(t, client)
+
+	client.Post("/orders", nil).AssertOK()
+
+	published.
+		AssertPublished().
+		AssertPublishedTimes(1).
+		AssertPublishedOn("orders", func(m *kafka.Message) bool { return m.Key() == "1" }).
+		AssertPublishedOnTimes("orders", 1).
+		AssertPublished(kafkatest.Like(kafka.NewMessage().WithKey("1").WithBody(map[string]int{"id": 1, "total": 2500}))).
+		AssertNotPublished(func(m *kafka.Message) bool { return m.Key() == "2" }).
+		AssertNothingPublishedOn("payments")
+}
+
+func TestUnconfiguredConnectionsCanBeUsed(t *testing.T) {
+	client := newApp(t, &StoreOrder{})
+	published := kafkatest.New(t, client)
+
+	if err := kafka.Use("analytics").Publish("page-views").WithBody(1).Send(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	published.AssertPublishedOn("page-views")
+}
+
+func TestAssertionsReportFailures(t *testing.T) {
+	client := newApp(t, &StoreOrder{})
+	recorder := &failures{TB: t}
+	published := kafkatest.New(recorder, client)
+
+	if err := kafka.Publish("orders").WithBody(1).Send(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	published.
+		AssertPublishedOn("payments").
+		AssertPublishedTimes(2).
+		AssertNothingPublished().
+		AssertNothingPublishedOn("orders").
+		AssertNotPublished(func(*kafka.Message) bool { return true })
+
+	want := []string{
+		`The expected message was not published on the "payments" topic.`,
+		"Kafka published 1 messages instead of 2.",
+		"1 messages were published unexpectedly.",
+		`Kafka published 1 messages on the "orders" topic unexpectedly.`,
+		"The unexpected message was published.",
+	}
+	if strings.Join(recorder.errors, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got failures:\n%s", strings.Join(recorder.errors, "\n"))
+	}
+}
+
+func TestFakedConsumersHandleTheGivenMessages(t *testing.T) {
+	store := &StoreOrder{}
+	client := newApp(t, store)
+	kafkatest.New(t, client).ShouldReceiveMessages(
+		&kafka.ConsumerMessage{Topic: "orders", Body: map[string]any{"id": 1, "total": 100}},
+		&kafka.ConsumerMessage{Topic: "orders", Payload: []byte(`{"id":2,"total":200}`)},
+	)
+
+	client.Command("kafka:consume store-order").AssertSuccessful().AssertErrorOutputContains("stopped: empty")
+
+	if fmt.Sprint(store.orders) != "[{1 100} {2 200}]" {
+		t.Errorf("handled %v", store.orders)
+	}
+}
+
+func TestFakedConsumersGoThroughTheFailurePipeline(t *testing.T) {
+	store := &StoreOrder{fail: errors.New("invalid")}
+	client := newApp(t, store)
+	events := eventtest.New(client, eventtest.Only(kafka.RetryingMessage{}, kafka.MessageSentToDLQ{}))
+	kafkatest.New(t, client).ShouldReceiveMessages(&kafka.ConsumerMessage{Topic: "orders", Body: map[string]any{"id": 1}})
+
+	client.Command("kafka:consume store-order").AssertSuccessful()
+
+	events.AssertDispatchedTimes[kafka.RetryingMessage](1)
+	events.AssertDispatched(func(e kafka.MessageSentToDLQ) bool {
+		return e.Topic == "orders-dlq" && string(e.Payload) == `{"id":1}` && e.Headers["kafka_throwable_message"] == "invalid"
+	})
+}
+
+func TestFakedConsumersStopOnFailureWithoutADeadLetterQueue(t *testing.T) {
+	client := newApp(t, &StoreOrder{})
+	kafkatest.New(t, client).ShouldReceiveMessages(&kafka.ConsumerMessage{Topic: "orders", Body: "not an order"})
+
+	consumer, err := kafka.NewConsumer("orders").
+		WithHandler(func(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error { return errors.New("invalid") }).
+		Build(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = consumer.Consume(client.Context())
+
+	var stopped *kafka.StoppedOnFailureError
+	if !errors.As(err, &stopped) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestTransactionsRunTheirCallbackWhenFaked(t *testing.T) {
+	client := newApp(t, &StoreOrder{})
+	published := kafkatest.New(t, client)
+
+	err := kafka.Use("").Transaction(client.Context(), func(ctx context.Context) error {
+		return kafka.Publish("payments").WithBody(1).Send(ctx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	published.AssertPublishedOn("payments")
+}
+
+// failures records the errors of assertions instead of failing the test.
+type failures struct {
+	testing.TB
+	errors []string
+}
+
+func (f *failures) Helper() {}
+
+func (f *failures) Error(args ...any) { f.errors = append(f.errors, fmt.Sprint(args...)) }
+
+func (f *failures) Errorf(format string, args ...any) {
+	f.errors = append(f.errors, fmt.Sprintf(format, args...))
+}

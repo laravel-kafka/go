@@ -108,6 +108,11 @@ func (m *manager) connection(name string) (*connection, error) {
 		return conn, nil
 	}
 	cfg, ok := m.config.Connections[name]
+	if !ok && m.fake.Load() != nil {
+		// The fake never talks to Kafka, so tests don't need to configure
+		// every connection the application uses.
+		cfg, ok = NewConnectionConfig("localhost:9092"), true
+	}
 	if !ok {
 		return nil, fmt.Errorf("kafka: the connection %q is not configured: add it to Config.Connections, which has %s", name, joinNames(slices.Sorted(maps.Keys(m.config.Connections))))
 	}

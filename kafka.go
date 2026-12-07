@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	laravel "go.laravel.com"
@@ -58,6 +59,9 @@ type manager struct {
 
 	mu          sync.Mutex
 	connections map[string]*connection
+
+	// fake is the Kafka fake kafkatest installed, or nil.
+	fake atomic.Pointer[fakeState]
 }
 
 func newManager(cfg Config) *manager {
