@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
@@ -26,6 +27,10 @@ type Producer struct {
 	// reports, which arrive after the code that published the message
 	// returned.
 	ctx context.Context
+
+	// transactions runs the transactions of the producer one at a time.
+	transactions      sync.Mutex
+	transactionsReady bool
 }
 
 // CouldNotPublishError is returned when a flush gives up with messages still
@@ -258,7 +263,9 @@ func (p *Producer) report(message *ckafka.Message) error {
 		return nil
 	}
 
-	slog.ErrorContext(p.ctx, "Kafka could not deliver a message.", "topic", report.Topic, "message_id", report.MessageID, "connection", p.connection, "error", report.Err)
+	if code := errorCode(report.Err); code != ckafka.ErrPurgeQueue && code != ckafka.ErrPurgeInflight {
+		slog.ErrorContext(p.ctx, "Kafka could not deliver a message.", "topic", report.Topic, "message_id", report.MessageID, "connection", p.connection, "error", report.Err)
+	}
 	dispatch(p.ctx, MessageDeliveryFailed{
 		Topic:      report.Topic,
 		Partition:  report.Partition,
@@ -302,6 +309,16 @@ func toConfigMap(options map[string]any) ckafka.ConfigMap {
 	}
 
 	return configMap
+}
+
+// errorCode returns the librdkafka code of err, or ErrNoError.
+func errorCode(err error) ckafka.ErrorCode {
+	var kafkaErr ckafka.Error
+	if errors.As(err, &kafkaErr) {
+		return kafkaErr.Code()
+	}
+
+	return ckafka.ErrNoError
 }
 
 func topicOf(partition ckafka.TopicPartition) string {
