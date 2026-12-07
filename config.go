@@ -74,6 +74,9 @@ type ProducerConfig struct {
 	// FlushRetrySleep is how long to wait between flush attempts. It is
 	// 100 milliseconds unless set.
 	FlushRetrySleep time.Duration
+	// Serializer turns the body of each message into bytes. It is a
+	// [JSONSerializer] unless set.
+	Serializer Serializer
 	// Options are librdkafka options applied only to the producer.
 	// KAFKA_COMPRESSION_TYPE sets compression.codec for the default
 	// connection, and it is "snappy" unless set.
@@ -95,6 +98,9 @@ type ConsumerConfig struct {
 	// again. KAFKA_CONSUMER_DEFAULT_TIMEOUT sets it in milliseconds for the
 	// default connection, and it is two seconds unless set.
 	Timeout time.Duration
+	// Deserializer turns the payload of each message into its body. It is a
+	// [JSONDeserializer] unless set.
+	Deserializer Deserializer
 	// Options are librdkafka options applied only to consumers.
 	// KAFKA_OFFSET_RESET sets auto.offset.reset for the default connection,
 	// and it is "latest" unless set.
