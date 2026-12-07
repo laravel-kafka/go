@@ -7,7 +7,7 @@
 //
 //	laravel.Options{
 //		Packages: []laravel.Package{
-//			kafka.New(func(cfg *kafka.Config) {
+//			kafka.New(func(cfg *kafka.Config, env *config.Env) {
 //				cfg.Consumers = consumers.All
 //			}),
 //		},

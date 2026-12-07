@@ -8,13 +8,14 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/config"
 )
 
 // Kafka is the package that installs Kafka in an application, and the
 // service that holds its connections. Create it with [New], list it in
 // laravel.Options.Packages, and reach it from any context with [From].
 type Kafka struct {
-	configure []func(cfg *Config)
+	configure []func(cfg *Config, env *config.Env)
 	config    Config
 
 	mu          sync.Mutex
@@ -25,14 +26,16 @@ type Kafka struct {
 }
 
 // New returns the package. It reads its [Config] from the environment, and
-// each configure function changes the settings afterwards, such as to add a
-// connection or list the application's consumers:
+// each configure function changes the settings afterwards, such as to list
+// the application's consumers or add a connection. Like the Configure option
+// of an application, it receives the environment to read settings of its own
+// from:
 //
-//	kafka.New(func(cfg *kafka.Config) {
+//	kafka.New(func(cfg *kafka.Config, env *config.Env) {
 //		cfg.Consumers = consumers.All
-//		cfg.Connections["analytics"] = kafka.NewConnectionConfig("analytics-kafka:9092")
+//		cfg.Connections["analytics"] = kafka.NewConnectionConfig(env.String("KAFKA_ANALYTICS_BROKERS", "localhost:9092"))
 //	})
-func New(configure ...func(cfg *Config)) *Kafka {
+func New(configure ...func(cfg *Config, env *config.Env)) *Kafka {
 	return &Kafka{configure: configure}
 }
 
@@ -43,7 +46,7 @@ func New(configure ...func(cfg *Config)) *Kafka {
 func (k *Kafka) Register(app *laravel.Registrar) error {
 	cfg := configFromEnv(app.Env(), app.Config().App.Name)
 	for _, change := range k.configure {
-		change(&cfg)
+		change(&cfg, app.Env())
 	}
 	if err := errors.Join(cfg.validate(), validateConsumers(cfg.Consumers)); err != nil {
 		return err

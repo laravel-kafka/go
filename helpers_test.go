@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"
 
 	"github.com/mateusjunges/laravel-kafka-go"
@@ -14,9 +15,9 @@ import (
 func newApp(t testing.TB, configure func(cfg *kafka.Config), with ...laraveltest.Option) *laraveltest.Client {
 	t.Helper()
 
-	var changes []func(cfg *kafka.Config)
+	var changes []func(cfg *kafka.Config, env *config.Env)
 	if configure != nil {
-		changes = append(changes, configure)
+		changes = append(changes, func(cfg *kafka.Config, _ *config.Env) { configure(cfg) })
 	}
 
 	return laraveltest.New(t, laravel.Options{

@@ -103,12 +103,24 @@ func TestAnInvalidConfigurationStopsTheApplication(t *testing.T) {
 			_, err := laravel.New(laravel.Options{
 				Config:   laraveltest.Config(),
 				Env:      config.NewEnv(nil),
-				Packages: []laravel.Package{kafka.New(test.configure)},
+				Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config, _ *config.Env) { test.configure(cfg) })},
 			})
 
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("got %v, want an error containing %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestConnectionsCanReadTheEnvironment(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config, env *config.Env) {
+			cfg.Connections["analytics"] = kafka.NewConnectionConfig(env.String("KAFKA_ANALYTICS_BROKERS", "localhost:9092"))
+		})},
+	}, laraveltest.Env(map[string]string{"KAFKA_ANALYTICS_BROKERS": "analytics:9092"}))
+
+	if got := kafka.From(client.Context()).Config().Connections["analytics"].Brokers; got != "analytics:9092" {
+		t.Errorf("got brokers %q", got)
 	}
 }

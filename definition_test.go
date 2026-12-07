@@ -136,7 +136,7 @@ func TestConsumerNamesMustBeUnique(t *testing.T) {
 	_, err := laravel.New(laravel.Options{
 		Config: laraveltest.Config(),
 		Env:    config.NewEnv(nil),
-		Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config) {
+		Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config, _ *config.Env) {
 			cfg.Consumers = []kafka.Definition{namedConsumer{name: "a"}, namedConsumer{name: "a"}}
 		})},
 	})

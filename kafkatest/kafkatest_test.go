@@ -51,7 +51,7 @@ func newApp(t *testing.T, store *StoreOrder) *laraveltest.Client {
 	t.Helper()
 
 	return laraveltest.New(t, laravel.Options{
-		Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config) {
+		Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config, _ *config.Env) {
 			cfg.Consumers = []kafka.Definition{store}
 		})},
 		Routes: laravel.Routes{

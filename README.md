@@ -16,7 +16,7 @@ List the package in `bootstrap/app.go`. It reads the `KAFKA_*` variables of your
 func Options() laravel.Options {
 	return laravel.Options{
 		Packages: []laravel.Package{
-			kafka.New(func(cfg *kafka.Config) {
+			kafka.New(func(cfg *kafka.Config, env *config.Env) {
 				cfg.Consumers = consumers.All
 			}),
 		},
