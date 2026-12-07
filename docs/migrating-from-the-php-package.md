@@ -1,0 +1,111 @@
+# Migrating from the PHP package
+
+This package follows the API of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka) v3 closely, so most of the PHP documentation applies once you translate the names. This page maps the v3 PHP API to the Go one, and lists the places where the Go package differs. If your PHP application still uses v2, read the [v3 upgrade guide](https://github.com/mateusjunges/laravel-kafka/blob/master/docs/upgrade-guide.md) first: the Go package has the v3 behavior, such as named connections, asynchronous publishing and consumers that stop on failed messages.
+
+## Names
+
+The `Kafka` facade becomes the functions of the package, which you import as `kafka`. Laravel for Go keeps no application state in globals, so the functions that talk to Kafka take the application's context: the request `r` in a handler, or the `ctx` a job, listener or command receives. Builders don't need it, and their last call does, as Laravel's own builders do:
+
+```go
+// PHP: Kafka::publish('orders')->withKey('42')->withBody($order)->send();
+err := kafka.Publish("orders").WithKey("42").WithBody(order).Send(ctx)
+```
+
+Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` becomes `WithDLQ`, and getters drop the `get` prefix, so `getBody()` becomes the `Body` field of a consumed message, and `getMessageIdentifier()` becomes `ID()`. Errors are returned instead of thrown.
+
+| PHP v3 | Go |
+| --- | --- |
+| `Kafka::publish('orders')` | `kafka.Publish("orders")` |
+| `Kafka::publishSync('orders')` | `kafka.PublishSync("orders")` |
+| `Kafka::flush()` | `kafka.Flush(ctx)` |
+| `Kafka::connection('analytics')` | `kafka.Use("analytics")` |
+| `Kafka::connection()->producer()` | `kafka.Use("").Producer(ctx)` |
+| `Kafka::connection('payments')->transaction($callback, attempts: 5)` | `kafka.Use("payments").TransactionWithAttempts(ctx, 5, callback)` |
+| `Kafka::connection()->lag('orders', ['orders'])` | `kafka.Use("").Lag(ctx, "orders", "orders")` |
+| `Kafka::consumer(['orders'])` | `kafka.NewConsumer("orders")` |
+| `Kafka::connection('analytics')->consumer(['page-views'])` | `kafka.Use("analytics").Consumer("page-views")` |
+| `Kafka::consumerFor(OrdersConsumer::class)` | `kafka.ConsumerFor(consumers.Orders{})` |
+| `Kafka::consumerMiddleware(...)` | `Config.ConsumerMiddleware` |
+| `Kafka::configureConsumersUsing(...)` | `Config.ConfigureConsumers` |
+| `->build()->consume()` | `.Build(ctx)`, then `consumer.Consume(ctx)` |
+| `new Message(...)` | `kafka.NewMessage()` and its `With` methods |
+| `php artisan kafka:consume OrdersConsumer` | `laravel kafka:consume orders` |
+| `php artisan kafka:restart-consumers` | `laravel kafka:restart-consumers` |
+| `Kafka::fake()` | `kafkatest.New(t, client)` |
+| `Kafka::shouldReceiveMessages([...])` | `ShouldReceiveMessages(...)` on the fake |
+
+## Configuration
+
+There is no `config/kafka.php` file. The package reads the same environment variables into a `default` connection, and the functions given to `kafka.New` change the settings in code, as an application changes Laravel's configuration in `Configure`. The keys of the configuration file map to fields of `kafka.Config` and `kafka.ConnectionConfig`:
+
+| `config/kafka.php` | Go |
+| --- | --- |
+| `default` | `Config.Default` |
+| `connections` | `Config.Connections`, a map of `*kafka.ConnectionConfig` |
+| `connections.*.brokers`, `security_protocol`, `sasl`, `options` | `Brokers`, `SecurityProtocol`, `SASL`, `Options` |
+| `connections.*.producer.flush_timeout_ms`, `flush_retries`, `flush_retry_sleep_ms` | `Producer.FlushTimeout`, `Producer.FlushRetries`, `Producer.FlushRetrySleep`, as durations |
+| `connections.*.producer.serializer`, `options` | `Producer.Serializer`, an instance, and `Producer.Options` |
+| `connections.*.consumer.group_id`, `auto_commit`, `timeout_ms` | `Consumer.GroupID`, `Consumer.AutoCommit`, `Consumer.Timeout` |
+| `connections.*.consumer.deserializer`, `options` | `Consumer.Deserializer`, an instance, and `Consumer.Options` |
+| `cache_driver` | none, the restart signal uses the default cache store |
+| `message_id_key` | `Config.MessageIDKey` |
+
+The configuration is checked when the application starts, so a connection without brokers, or a default connection that doesn't exist, stops the application before it serves a request, instead of failing on the first message.
+
+The callbacks registered with `onDeliveryReport()`, `onError()`, `onLog()` and `onStatistics()` on a connection become the `OnDeliveryReport`, `OnError`, `OnLog` and `OnStatistics` fields of its configuration.
+
+## Publishing messages
+
+`kafka.Publish` queues the message on the connection's producer, like v3 does, and `kafka.PublishSync` waits until Kafka acknowledges that message, returning its delivery error. PHP flushes queued messages when the application terminates. Laravel for Go applications are long running processes, so the package flushes them every second instead, with a tick that runs in the server, in queue workers and in `kafka:consume`, and once more when they shut down. It also flushes before a consumer stores the offset of a message, and when you call `kafka.Flush(ctx)`. A one off command doesn't run ticks, so call `kafka.Flush(ctx)` before returning, or publish with `PublishSync`.
+
+Message keys and header values are strings. Bodies are any value the serializer accepts, as JSON by default, and a nil body is published as an empty payload, a tombstone, where PHP publishes `[]`.
+
+`PendingMessage::getMessage()` becomes `Message()`. To know the id of a message before publishing it, build it with `kafka.NewMessage()` and give it to `WithMessage`.
+
+## Consumer classes become definitions
+
+A PHP consumer class extends `KafkaConsumer`. Here, a consumer is a type with a `Handle` method and a `ConsumerOptions` method, listed in `Config.Consumers`. There is no discovery and no `make:kafka-consumer` command: list each consumer explicitly, as Laravel for Go lists commands and listeners. Its name defaults to its type's name in kebab case, such as `store-order` for `StoreOrder`, where PHP uses the class name.
+
+Handlers return an error instead of throwing, and receive the context first:
+
+```go
+func (StoreOrder) Handle(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error
+```
+
+A middleware is a function receiving the context, the message and the next step:
+
+```go
+func(ctx context.Context, message *kafka.ConsumerMessage, next kafka.Next) error
+```
+
+`kafka:consume` traps `SIGINT` and `SIGTERM`, so the consumer finishes the message it handles before stopping, as the PHP consumer does with pcntl. `Consume(ctx)` also stops once `ctx` ends, with the `canceled` stop reason, which has no PHP equivalent.
+
+`stopWhenEmpty()` stops once every assigned partition was read up to its high watermark, rather than on the first poll that times out once partitions are assigned, so a slow fetch doesn't stop the consumer early.
+
+## Failed messages are reported
+
+Failed messages are reported through the application's error handler, which logs them, and retries are logged as warnings. There is no `Logger` contract: configure what is logged, and where, with the application's log channels and `slog` handlers.
+
+## Committing offsets
+
+`commit()` becomes `Commit(ctx)`, `CommitMessage(ctx, message)` and `CommitOffsets(ctx, offsets)`. There is no `commitAsync()`, because confluent-kafka-go only commits synchronously. A custom committer implements `kafka.Committer`, and `UsingCommitter` takes the function that creates it from the librdkafka consumer.
+
+## Testing
+
+`Kafka::fake()` becomes `kafkatest.New(t, client)`. The fake belongs to the application `client` tests, so tests running in parallel don't share it, and there is nothing to restore. The assertions take match functions instead of an expected message and a callback, and `kafkatest.Like(message)` builds the function that compares a message as PHP does, ignoring its id:
+
+```go
+published.AssertPublishedOn("orders", kafkatest.Like(expected), func(m *kafka.Message) bool {
+	return m.Partition() == kafka.PartitionAny
+})
+```
+
+## Not ported
+
+The Avro serializers and schema registry of the PHP package aren't part of this package yet. confluent-kafka-go's `schemaregistry` packages can back a `kafka.Serializer` and a `kafka.Deserializer` of your own.
+
+The PHP `onOAuthBearerTokenRefresh` callback has no equivalent. librdkafka can fetch OAUTHBEARER tokens itself with its OIDC support, configured with plain options (`sasl.mechanisms=OAUTHBEARER`, `sasl.oauthbearer.method=oidc` and the `sasl.oauthbearer.*` options) on the connection.
+
+Laravel Telescope doesn't exist for Go, so the page about disabling it for consumers has no equivalent.
+
+Values memoized with `laravel.Once` inside a handler are remembered for the whole run of `kafka:consume`, not for each message, because a package can't start a new unit of work for each message the way queue workers do for each job.
