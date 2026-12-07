@@ -1,0 +1,313 @@
+package kafka
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"go.laravel.com/config"
+	"go.laravel.com/str"
+)
+
+// Config is the package's settings. [New] reads them from the environment,
+// with the same variables as the PHP package, and each function given to New
+// may change them afterwards.
+type Config struct {
+	// Default names the connection used when none is given, such as by
+	// [Publish] and [NewConsumer]. KAFKA_CONNECTION sets it, and it is
+	// "default" unless set.
+	Default string
+	// Connections are the Kafka clusters the application talks to, by name.
+	// The environment configures the "default" connection, and you may add
+	// more in the functions given to [New].
+	Connections map[string]*ConnectionConfig
+	// MessageIDKey is the header holding the id of each message.
+	// MESSAGE_ID_KEY sets it, and it is "laravel-kafka::message-id" unless set.
+	MessageIDKey string
+}
+
+// ConnectionConfig configures a connection to a Kafka cluster.
+type ConnectionConfig struct {
+	// Brokers is the comma separated list of brokers to bootstrap from.
+	// KAFKA_BROKERS sets it for the default connection, and it is
+	// "localhost:9092" unless set.
+	Brokers string
+	// SecurityProtocol is the protocol used to talk to the brokers, such as
+	// PLAINTEXT, SSL, SASL_PLAINTEXT or SASL_SSL. KAFKA_SECURITY_PROTOCOL sets
+	// it for the default connection. With SASL credentials, the SASL protocol
+	// matching its encryption is used: SASL_SSL for SSL, and SASL_PLAINTEXT
+	// otherwise.
+	SecurityProtocol string
+	// SASL authenticates the connection, when set. KAFKA_USERNAME,
+	// KAFKA_PASSWORD and KAFKA_MECHANISMS set it for the default connection.
+	SASL *SASL
+	// Options are librdkafka options applied to producers and consumers, such
+	// as "debug". See
+	// https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md
+	Options map[string]any
+	// Producer configures the producer of the connection.
+	Producer ProducerConfig
+	// Consumer configures the consumers of the connection.
+	Consumer ConsumerConfig
+}
+
+// SASL holds the credentials of a connection.
+type SASL struct {
+	// Mechanism is the SASL mechanism, such as PLAIN, SCRAM-SHA-256 or
+	// SCRAM-SHA-512.
+	Mechanism string
+	Username  string
+	Password  string
+}
+
+// ProducerConfig configures the producer of a connection.
+type ProducerConfig struct {
+	// FlushTimeout is how long a flush waits for the queued messages to be
+	// delivered, before retrying. It is one second unless set.
+	FlushTimeout time.Duration
+	// FlushRetries is how many times a flush is attempted before it fails.
+	// It is 10 unless set.
+	FlushRetries int
+	// FlushRetrySleep is how long to wait between flush attempts. It is
+	// 100 milliseconds unless set.
+	FlushRetrySleep time.Duration
+	// Options are librdkafka options applied only to the producer.
+	// KAFKA_COMPRESSION_TYPE sets compression.codec for the default
+	// connection, and it is "snappy" unless set.
+	Options map[string]any
+}
+
+// ConsumerConfig configures the consumers of a connection.
+type ConsumerConfig struct {
+	// GroupID is the consumer group of the consumers that don't name one.
+	// KAFKA_CONSUMER_GROUP_ID sets it for the default connection, and it is
+	// the slug of APP_NAME unless set, so applications consuming from the same
+	// cluster don't join each other's group by accident.
+	GroupID string
+	// AutoCommit commits the offset of each message once it is handled.
+	// KAFKA_AUTO_COMMIT sets it for the default connection, and it is on
+	// unless set.
+	AutoCommit bool
+	// Timeout is how long a consumer waits for a message before polling
+	// again. KAFKA_CONSUMER_DEFAULT_TIMEOUT sets it in milliseconds for the
+	// default connection, and it is two seconds unless set.
+	Timeout time.Duration
+	// Options are librdkafka options applied only to consumers.
+	// KAFKA_OFFSET_RESET sets auto.offset.reset for the default connection,
+	// and it is "latest" unless set.
+	Options map[string]any
+}
+
+// configFromEnv reads the package's settings from env, as the configuration
+// file of the PHP package does.
+func configFromEnv(env *config.Env, appName string) Config {
+	if appName == "" {
+		appName = "laravel"
+	}
+
+	var sasl *SASL
+	if username := env.String("KAFKA_USERNAME", ""); username != "" {
+		sasl = &SASL{
+			Mechanism: env.String("KAFKA_MECHANISMS", "PLAIN"),
+			Username:  username,
+			Password:  env.String("KAFKA_PASSWORD", ""),
+		}
+	}
+
+	return Config{
+		Default: env.String("KAFKA_CONNECTION", "default"),
+		Connections: map[string]*ConnectionConfig{
+			"default": {
+				Brokers:          env.String("KAFKA_BROKERS", "localhost:9092"),
+				SecurityProtocol: env.String("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT"),
+				SASL:             sasl,
+				Options:          map[string]any{},
+				Producer: ProducerConfig{
+					FlushTimeout:    time.Second,
+					FlushRetries:    10,
+					FlushRetrySleep: 100 * time.Millisecond,
+					Options: map[string]any{
+						"compression.codec": env.String("KAFKA_COMPRESSION_TYPE", "snappy"),
+					},
+				},
+				Consumer: ConsumerConfig{
+					GroupID:    env.String("KAFKA_CONSUMER_GROUP_ID", str.Slug(appName)),
+					AutoCommit: env.Bool("KAFKA_AUTO_COMMIT", true),
+					Timeout:    time.Duration(env.Int("KAFKA_CONSUMER_DEFAULT_TIMEOUT", 2000)) * time.Millisecond,
+					Options: map[string]any{
+						"auto.offset.reset": env.String("KAFKA_OFFSET_RESET", "latest"),
+					},
+				},
+			},
+		},
+		MessageIDKey: env.String("MESSAGE_ID_KEY", "laravel-kafka::message-id"),
+	}
+}
+
+// NewConnectionConfig returns the configuration of a connection to the given
+// brokers, with the same defaults as the default connection, to add to
+// [Config.Connections]:
+//
+//	kafka.New(func(cfg *kafka.Config) {
+//		cfg.Connections["analytics"] = kafka.NewConnectionConfig("analytics-kafka:9092")
+//	})
+func NewConnectionConfig(brokers string) *ConnectionConfig {
+	return &ConnectionConfig{
+		Brokers: brokers,
+		Options: map[string]any{},
+		Producer: ProducerConfig{
+			FlushTimeout:    time.Second,
+			FlushRetries:    10,
+			FlushRetrySleep: 100 * time.Millisecond,
+			Options:         map[string]any{},
+		},
+		Consumer: ConsumerConfig{
+			AutoCommit: true,
+			Timeout:    2 * time.Second,
+			Options:    map[string]any{},
+		},
+	}
+}
+
+// validate reports the mistakes in cfg, such as a connection without brokers,
+// so the application refuses to start instead of failing on the first message.
+func (cfg *Config) validate() error {
+	var errs []error
+	if _, ok := cfg.Connections[cfg.Default]; !ok {
+		errs = append(errs, fmt.Errorf("the default Kafka connection %q is not configured: add it to Config.Connections, or set KAFKA_CONNECTION to one of %s", cfg.Default, strings.Join(slices.Sorted(maps.Keys(cfg.Connections)), ", ")))
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Connections)) {
+		conn := cfg.Connections[name]
+		switch {
+		case conn == nil:
+			errs = append(errs, fmt.Errorf("the Kafka connection %q is nil: give it a *kafka.ConnectionConfig, such as kafka.NewConnectionConfig(brokers)", name))
+		case strings.TrimSpace(conn.Brokers) == "":
+			errs = append(errs, fmt.Errorf("the Kafka connection %q has no brokers: set its Brokers, or KAFKA_BROKERS for the default connection", name))
+		}
+	}
+	if cfg.MessageIDKey == "" {
+		errs = append(errs, errors.New("the Kafka message id key is empty: set MESSAGE_ID_KEY, or leave it unset"))
+	}
+
+	return errors.Join(errs...)
+}
+
+// securityProtocol returns the protocol to talk to the brokers with. With
+// SASL credentials, it is the SASL protocol that keeps the encryption of the
+// configured one.
+func (c *ConnectionConfig) securityProtocol() string {
+	if c.SASL == nil {
+		return c.SecurityProtocol
+	}
+
+	return saslProtocol(c.SecurityProtocol)
+}
+
+// saslProtocol returns the SASL protocol matching the encryption of
+// protocol: SASL_SSL for SSL and SASL_SSL, and SASL_PLAINTEXT otherwise.
+func saslProtocol(protocol string) string {
+	switch strings.ToUpper(protocol) {
+	case "SSL", "SASL_SSL":
+		return "SASL_SSL"
+	default:
+		return "SASL_PLAINTEXT"
+	}
+}
+
+// producerOnlyOptions are the librdkafka options that only apply to
+// producers, which consumers leave out.
+var producerOnlyOptions = []string{
+	"transactional.id", "transaction.timeout.ms", "enable.idempotence",
+	"enable.gapless.guarantee", "queue.buffering.max.messages",
+	"queue.buffering.max.kbytes", "queue.buffering.max.ms", "linger.ms",
+	"message.send.max.retries", "retries", "retry.backoff.ms",
+	"queue.buffering.backpressure.threshold", "compression.codec",
+	"compression.type", "batch.num.messages", "batch.size",
+	"delivery.report.only.error", "dr_cb", "dr_msg_cb",
+	"sticky.partitioning.linger.ms", "acks", "request.required.acks",
+	"message.timeout.ms", "delivery.timeout.ms", "partitioner",
+}
+
+// consumerOnlyOptions are the librdkafka options that only apply to
+// consumers, which producers leave out.
+var consumerOnlyOptions = []string{
+	"partition.assignment.strategy", "session.timeout.ms",
+	"heartbeat.interval.ms", "group.protocol.type",
+	"coordinator.query.interval.ms", "max.poll.interval.ms",
+	"enable.auto.commit", "auto.commit.interval.ms",
+	"enable.auto.offset.store", "queued.min.messages",
+	"queued.max.messages.kbytes", "fetch.wait.max.ms",
+	"fetch.message.max.bytes", "max.partition.fetch.bytes", "fetch.max.bytes",
+	"fetch.min.bytes", "fetch.error.backoff.ms", "offset.store.method",
+	"isolation.level", "consume_cb", "rebalance_cb", "offset_commit_cb",
+	"enable.partition.eof", "check.crcs", "allow.auto.create.topics",
+	"auto.offset.reset", "group.id", "group.instance.id",
+}
+
+// clientOptions returns the options every client of the connection shares:
+// the brokers, the security protocol and the SASL credentials.
+func (c *ConnectionConfig) clientOptions() map[string]any {
+	options := map[string]any{"bootstrap.servers": c.Brokers}
+	if protocol := c.securityProtocol(); protocol != "" {
+		options["security.protocol"] = protocol
+	}
+
+	return options
+}
+
+// saslOptions returns the SASL credentials as librdkafka options. They apply
+// after every other option, so options can't replace them by accident.
+func (c *ConnectionConfig) saslOptions() map[string]any {
+	if c.SASL == nil {
+		return nil
+	}
+
+	return map[string]any{
+		"sasl.mechanisms": c.SASL.Mechanism,
+		"sasl.username":   c.SASL.Username,
+		"sasl.password":   c.SASL.Password,
+	}
+}
+
+// producerOptions returns the librdkafka options of the connection's
+// producer.
+func (c *ConnectionConfig) producerOptions() map[string]any {
+	options := mergeOptions(c.clientOptions(), c.Options, c.Producer.Options, c.saslOptions())
+	for _, name := range consumerOnlyOptions {
+		delete(options, name)
+	}
+
+	return options
+}
+
+// mergeOptions merges sets of librdkafka options, a later set replacing the
+// values of an earlier one.
+func mergeOptions(sets ...map[string]any) map[string]any {
+	options := map[string]any{}
+	for _, set := range sets {
+		maps.Copy(options, set)
+	}
+
+	return options
+}
+
+// optionString formats an option's value the way librdkafka reads it.
+func optionString(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case bool:
+		if v {
+			return "true"
+		}
+
+		return "false"
+	case time.Duration:
+		return fmt.Sprint(v.Milliseconds())
+	default:
+		return fmt.Sprint(v)
+	}
+}
