@@ -139,8 +139,8 @@ func definitionName(definition Definition) string {
 }
 
 // definition returns the consumer definition with the given name.
-func (m *manager) definition(name string) (Definition, bool) {
-	for _, definition := range m.config.Consumers {
+func (k *Kafka) definition(name string) (Definition, bool) {
+	for _, definition := range k.config.Consumers {
 		if definitionName(definition) == name {
 			return definition, true
 		}

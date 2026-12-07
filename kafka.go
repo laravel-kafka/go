@@ -10,26 +10,36 @@ import (
 	laravel "go.laravel.com"
 )
 
-// Kafka is the package that installs Kafka in an application. Create it with
-// [New] and list it in laravel.Options.Packages.
+// Kafka is the package that installs Kafka in an application, and the
+// service that holds its connections. Create it with [New], list it in
+// laravel.Options.Packages, and reach it from any context with [From].
 type Kafka struct {
 	configure []func(cfg *Config)
+	config    Config
+
+	mu          sync.Mutex
+	connections map[string]*connection
+
+	// fake is the Kafka fake kafkatest installed, or nil.
+	fake atomic.Pointer[fakeState]
 }
 
 // New returns the package. It reads its [Config] from the environment, and
 // each configure function changes the settings afterwards, such as to add a
-// connection:
+// connection or list the application's consumers:
 //
 //	kafka.New(func(cfg *kafka.Config) {
+//		cfg.Consumers = consumers.All
 //		cfg.Connections["analytics"] = kafka.NewConnectionConfig("analytics-kafka:9092")
 //	})
 func New(configure ...func(cfg *Config)) *Kafka {
 	return &Kafka{configure: configure}
 }
 
-// Register installs the package in an application. It is called by Laravel
-// while the application starts, and returns an error when the configuration
-// is invalid, such as a connection without brokers.
+// Register installs the package in an application. Laravel calls it while
+// the application starts, and it returns an error when the configuration is
+// invalid, such as a connection without brokers, so the application refuses
+// to start.
 func (k *Kafka) Register(app *laravel.Registrar) error {
 	cfg := configFromEnv(app.Env(), app.Config().App.Name)
 	for _, change := range k.configure {
@@ -39,7 +49,13 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 		return err
 	}
 
-	app.Services(newManager(cfg))
+	k.mu.Lock()
+	k.config = cfg
+	k.connections = map[string]*connection{}
+	k.mu.Unlock()
+	k.fake.Store(nil)
+
+	app.Services(k)
 	app.Ticks(laravel.Tick{
 		Name:          "kafka:flush",
 		Every:         time.Second,
@@ -51,31 +67,19 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 	return nil
 }
 
-// manager holds the state the package keeps for one application: its
-// configuration and its connections. Each application has one, registered as
-// a service, so tests running in parallel never share producers or fakes.
-type manager struct {
-	config Config
-
-	mu          sync.Mutex
-	connections map[string]*connection
-
-	// fake is the Kafka fake kafkatest installed, or nil.
-	fake atomic.Pointer[fakeState]
+// From returns the Kafka package installed in the application ctx carries.
+// It panics when the application didn't list the package in
+// laravel.Options.Packages.
+func From(ctx context.Context) *Kafka {
+	return laravel.ServicesOf[*Kafka](ctx)
 }
 
-func newManager(cfg Config) *manager {
-	return &manager{config: cfg, connections: map[string]*connection{}}
+// Config returns the package's configuration. Treat it as read-only.
+func (k *Kafka) Config() *Config {
+	return &k.config
 }
 
-// from returns the manager of the application ctx carries. It panics when the
-// application didn't install the package.
-func from(ctx context.Context) *manager {
-	return laravel.ServicesOf[*manager](ctx)
-}
-
-// Settings returns the package's configuration in the application ctx
-// carries. Treat it as read-only.
-func Settings(ctx context.Context) *Config {
-	return &from(ctx).config
+// from is From, for the package's own functions.
+func from(ctx context.Context) *Kafka {
+	return From(ctx)
 }

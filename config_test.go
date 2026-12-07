@@ -27,7 +27,7 @@ func TestTheDefaultConnectionIsReadFromTheEnvironment(t *testing.T) {
 		"MESSAGE_ID_KEY":                 "message-id",
 	}))
 
-	cfg := kafka.Settings(client.Context())
+	cfg := kafka.From(client.Context()).Config()
 	conn := cfg.Connections["default"]
 
 	if cfg.Default != "default" || cfg.MessageIDKey != "message-id" {
@@ -53,7 +53,7 @@ func TestTheDefaultConnectionIsReadFromTheEnvironment(t *testing.T) {
 func TestTheDefaultsMatchThePHPPackage(t *testing.T) {
 	client := newApp(t, nil)
 
-	cfg := kafka.Settings(client.Context())
+	cfg := kafka.From(client.Context()).Config()
 	conn := cfg.Connections["default"]
 
 	if conn.Brokers != "localhost:9092" || conn.SecurityProtocol != "PLAINTEXT" || conn.SASL != nil {
@@ -76,7 +76,7 @@ func TestConnectionsCanBeAddedInCode(t *testing.T) {
 		cfg.Default = "analytics"
 	})
 
-	cfg := kafka.Settings(client.Context())
+	cfg := kafka.From(client.Context()).Config()
 
 	if cfg.Default != "analytics" || cfg.Connections["analytics"].Brokers != "analytics:9092" {
 		t.Errorf("got %+v", cfg)

@@ -79,8 +79,8 @@ type DLQHeaders interface {
 // middleware receive the consumer, to commit offsets, pause partitions or
 // stop consuming.
 type Consumer struct {
-	config  *consumerConfig
-	manager *manager
+	config *consumerConfig
+	kafka  *Kafka
 
 	mu         sync.Mutex
 	client     *ckafka.Consumer
@@ -98,8 +98,8 @@ type Consumer struct {
 	signals <-chan os.Signal
 }
 
-func newConsumer(cfg *consumerConfig, m *manager) *Consumer {
-	return &Consumer{config: cfg, manager: m}
+func newConsumer(cfg *consumerConfig, k *Kafka) *Consumer {
+	return &Consumer{config: cfg, kafka: k}
 }
 
 // Name returns the name of the consumer, which identifies it in events and
@@ -175,7 +175,7 @@ func (c *Consumer) Consume(ctx context.Context) (err error) {
 		dispatch(ctx, ConsumerStopped{Consumer: c, Reason: reason, Err: err})
 	}()
 
-	if messages, ok := c.manager.fakeMessages(); ok {
+	if messages, ok := c.kafka.fakeMessages(); ok {
 		return c.consumeFake(ctx, messages)
 	}
 	if err := c.open(ctx); err != nil {
@@ -510,7 +510,7 @@ func (c *Consumer) execute(ctx context.Context, record *ckafka.Message) error {
 	// them before the offset is stored makes sure they are delivered before
 	// the message is committed, so they aren't lost if the consumer crashes
 	// in between.
-	if err := c.manager.flush(ctx); err != nil {
+	if err := c.kafka.flush(ctx); err != nil {
 		return err
 	}
 
@@ -736,7 +736,7 @@ func (c *Consumer) commit(ctx context.Context, offsets []TopicPartition) error {
 	if committer == nil {
 		return errors.New("kafka: offsets can only be committed while the consumer consumes")
 	}
-	if err := c.manager.flush(ctx); err != nil {
+	if err := c.kafka.flush(ctx); err != nil {
 		return err
 	}
 

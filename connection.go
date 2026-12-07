@@ -96,37 +96,37 @@ type connection struct {
 
 // connection returns the named connection, or the default one for an empty
 // name.
-func (m *manager) connection(name string) (*connection, error) {
+func (k *Kafka) connection(name string) (*connection, error) {
 	if name == "" {
-		name = m.config.Default
+		name = k.config.Default
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	k.mu.Lock()
+	defer k.mu.Unlock()
 
-	if conn, ok := m.connections[name]; ok {
+	if conn, ok := k.connections[name]; ok {
 		return conn, nil
 	}
-	cfg, ok := m.config.Connections[name]
-	if !ok && m.fake.Load() != nil {
+	cfg, ok := k.config.Connections[name]
+	if !ok && k.fake.Load() != nil {
 		// The fake never talks to Kafka, so tests don't need to configure
 		// every connection the application uses.
 		cfg, ok = NewConnectionConfig("localhost:9092"), true
 	}
 	if !ok {
-		return nil, fmt.Errorf("kafka: the connection %q is not configured: add it to Config.Connections, which has %s", name, joinNames(slices.Sorted(maps.Keys(m.config.Connections))))
+		return nil, fmt.Errorf("kafka: the connection %q is not configured: add it to Config.Connections, which has %s", name, joinNames(slices.Sorted(maps.Keys(k.config.Connections))))
 	}
-	conn := &connection{name: name, config: cfg, idKey: m.config.MessageIDKey}
-	m.connections[name] = conn
+	conn := &connection{name: name, config: cfg, idKey: k.config.MessageIDKey}
+	k.connections[name] = conn
 
 	return conn, nil
 }
 
 // flush flushes the producers of every connection that has one.
-func (m *manager) flush(ctx context.Context) error {
-	m.mu.Lock()
-	connections := slices.Collect(maps.Values(m.connections))
-	m.mu.Unlock()
+func (k *Kafka) flush(ctx context.Context) error {
+	k.mu.Lock()
+	connections := slices.Collect(maps.Values(k.connections))
+	k.mu.Unlock()
 
 	var errs []error
 	for _, conn := range connections {

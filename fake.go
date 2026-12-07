@@ -22,8 +22,8 @@ func init() {
 
 // fakeMessages returns the messages faked consumers receive, and whether the
 // application is faked.
-func (m *manager) fakeMessages() ([]*ConsumerMessage, bool) {
-	state := m.fake.Load()
+func (k *Kafka) fakeMessages() ([]*ConsumerMessage, bool) {
+	state := k.fake.Load()
 	if state == nil {
 		return nil, false
 	}
