@@ -57,15 +57,7 @@ func (c *consumeCommand) Run(ctx context.Context, cli *console.Console) error {
 		return err
 	}
 
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		select {
-		case <-cli.Signals:
-			consumer.requestStop(StopSignal)
-		case <-stop:
-		}
-	}()
+	consumer.signals = cli.Signals
 
 	cli.Infof("Consuming %s with the %s consumer.", strings.Join(consumer.Topics(), ", "), consumer.Name())
 	if err := consumer.Consume(ctx); err != nil {

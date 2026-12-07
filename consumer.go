@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -91,6 +92,10 @@ type Consumer struct {
 	stopRequested atomic.Bool
 	consumed      atomic.Int64
 	faked         bool
+	// signals are the shutdown signals the kafka:consume command traps. The
+	// consumer reads them itself, once it started, so a signal received
+	// while it starts isn't lost.
+	signals <-chan os.Signal
 }
 
 func newConsumer(cfg *consumerConfig, m *manager) *Consumer {
@@ -190,6 +195,7 @@ func (c *Consumer) Consume(ctx context.Context) (err error) {
 			callback(ctx, c)
 		}
 		restart(ctx)
+		c.checkSignals()
 
 		if c.messageLimitReached() || c.timeLimitReached(started) || c.stopRequested.Load() || ctx.Err() != nil {
 			break
@@ -214,6 +220,16 @@ func (c *Consumer) stopped(ctx context.Context, started time.Time) {
 
 	if c.config.onStop != nil {
 		c.config.onStop(ctx, c)
+	}
+}
+
+// checkSignals stops the consumer once the process received a shutdown
+// signal.
+func (c *Consumer) checkSignals() {
+	select {
+	case <-c.signals:
+		c.requestStop(StopSignal)
+	default:
 	}
 }
 

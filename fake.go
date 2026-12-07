@@ -39,6 +39,7 @@ func (c *Consumer) consumeFake(ctx context.Context, messages []*ConsumerMessage)
 	c.faked = true
 
 	for _, given := range messages {
+		c.checkSignals()
 		if c.messageLimitReached() || c.stopRequested.Load() || ctx.Err() != nil {
 			break
 		}
