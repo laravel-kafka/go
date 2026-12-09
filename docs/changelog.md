@@ -5,7 +5,7 @@ weight: 5
 
 All notable changes to Laravel Kafka for Go are documented on this page.
 
-## v0.1.0 (Unreleased)
+## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.
 

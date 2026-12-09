@@ -1,6 +1,8 @@
 module github.com/mateusjunges/laravel-kafka-go
 
-go 1.27.4
+go 1.27
+
+toolchain go1.27.4
 
 require (
 	github.com/confluentinc/confluent-kafka-go/v2 v2.16.1
