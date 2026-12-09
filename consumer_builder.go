@@ -343,7 +343,8 @@ func (b *ConsumerBuilder) OnOffsetCommit(callback func(ctx context.Context, offs
 }
 
 // OnError sets a function that receives the errors librdkafka reports that
-// aren't tied to a message, instead of the connection's.
+// aren't tied to a message, instead of the connection's. Without a callback,
+// they are logged.
 func (b *ConsumerBuilder) OnError(callback func(ctx context.Context, err error)) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.onError = callback })
 }

@@ -66,7 +66,8 @@ type ConnectionConfig struct {
 	// connection's producer publishes.
 	OnDeliveryReport func(ctx context.Context, report DeliveryReport)
 	// OnError is called with the errors librdkafka reports that aren't tied to
-	// a message, such as brokers that can't be reached.
+	// a message, such as brokers that can't be reached. Without it, they are
+	// logged.
 	OnError func(ctx context.Context, err error)
 	// OnLog receives the log lines of librdkafka, instead of librdkafka
 	// writing them to standard error.
