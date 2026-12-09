@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 // syncBuffer is a buffer logs can be written to from several goroutines.

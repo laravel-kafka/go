@@ -21,8 +21,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/mateusjunges/laravel-kafka-go"
-	"github.com/mateusjunges/laravel-kafka-go/internal/fake"
+	"go.laravelkafka.com"
+	"go.laravelkafka.com/internal/fake"
 )
 
 // Fake records the messages an application publishes, and holds the messages

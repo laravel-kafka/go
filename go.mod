@@ -1,4 +1,4 @@
-module github.com/mateusjunges/laravel-kafka-go
+module go.laravelkafka.com
 
 go 1.27
 

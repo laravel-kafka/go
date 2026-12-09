@@ -5,7 +5,7 @@ Produce and consume Kafka messages in [Laravel for Go](https://laravel.com/go) a
 ## Installation
 
 ```shell
-go get github.com/mateusjunges/laravel-kafka-go
+go get go.laravelkafka.com
 ```
 
 The package needs Go 1.27 or newer, and cgo. confluent-kafka-go ships librdkafka prebuilt for Linux and macOS, so there is nothing else to install.

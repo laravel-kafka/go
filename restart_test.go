@@ -9,7 +9,7 @@ import (
 	"go.laravel.com/eventtest"
 	"go.laravel.com/laraveltest"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 func memoryCache() laraveltest.Option {

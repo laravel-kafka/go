@@ -7,7 +7,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 // newApp builds an application with the package installed, changing its

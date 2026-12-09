@@ -13,7 +13,7 @@ import (
 	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.laravel.com/eventtest"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 // recorder records the messages a handler receives, failing with the errors

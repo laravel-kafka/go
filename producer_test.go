@@ -10,7 +10,7 @@ import (
 
 	"go.laravel.com/eventtest"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 func TestPublishedMessagesAreDeliveredWhenFlushed(t *testing.T) {

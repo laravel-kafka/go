@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/mateusjunges/laravel-kafka-go/internal/fake"
+	"go.laravelkafka.com/internal/fake"
 )
 
 // fakeState is the state of the Kafka fake that kafkatest installs.

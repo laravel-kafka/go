@@ -15,8 +15,8 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
-	"github.com/mateusjunges/laravel-kafka-go"
-	"github.com/mateusjunges/laravel-kafka-go/kafkatest"
+	"go.laravelkafka.com"
+	"go.laravelkafka.com/kafkatest"
 )
 
 type order struct {
