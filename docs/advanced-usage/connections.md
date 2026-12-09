@@ -64,7 +64,7 @@ consumer, err := kafka.Use("analytics").Consumer("page-views").
 | `Consumer.Options` | librdkafka options applied only to consumers. |
 | `Consumer.Deserializer` | The deserializer of the consumed messages. A `kafka.JSONDeserializer` when nil. |
 | `OnDeliveryReport` | A function receiving the delivery report of each message the producer publishes. |
-| `OnError` | A function receiving the errors librdkafka reports that aren't tied to a message. |
+| `OnError` | A function receiving the errors librdkafka reports that aren't tied to a message. Without one, they are logged. |
 | `OnLog` | A function receiving the log lines of librdkafka. |
 | `OnStatistics` | A function receiving the statistics librdkafka emits every `statistics.interval.ms`. |
 

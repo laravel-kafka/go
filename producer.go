@@ -285,11 +285,29 @@ func (p *Producer) report(message *ckafka.Message) error {
 	return fmt.Errorf("kafka: delivering the message to %s: %w", report.Topic, report.Err)
 }
 
+// reportError passes an error librdkafka reported to callback, or logs it
+// without one, as librdkafka does without an error callback, so errors such
+// as unreachable brokers or missing topics aren't silent.
 func reportError(ctx context.Context, callback func(ctx context.Context, err error), event KafkaErrorOccurred) {
 	if callback != nil {
 		callback(ctx, event.Err)
+	} else {
+		logError(ctx, event)
 	}
 	dispatch(ctx, event)
+}
+
+func logError(ctx context.Context, event KafkaErrorOccurred) {
+	level := slog.LevelWarn
+	var kafkaErr ckafka.Error
+	if errors.As(event.Err, &kafkaErr) && kafkaErr.IsFatal() {
+		level = slog.LevelError
+	}
+	attrs := []any{"connection", event.Connection, "error", event.Err}
+	if event.Consumer != nil {
+		attrs = append(attrs, "consumer", event.Consumer.Name())
+	}
+	slog.Log(ctx, level, "Kafka reported an error.", attrs...)
 }
 
 func reportStatistics(ctx context.Context, callback func(ctx context.Context, statistics string), event StatisticsReported, statistics string) {
