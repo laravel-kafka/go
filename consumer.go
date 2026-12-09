@@ -547,7 +547,7 @@ func (c *Consumer) handle(ctx context.Context, message *ConsumerMessage, record 
 	if err != nil {
 		// A message that can't be deserialized fails without reaching the
 		// handler.
-		err = c.handleFailed(ctx, message, err, record)
+		err = c.handleFailed(ctx, message, message.Headers, err, record)
 	} else {
 		err = c.process(ctx, message, record)
 	}
@@ -601,13 +601,13 @@ func (c *Consumer) process(ctx context.Context, message *ConsumerMessage, record
 			!c.stopRequested.Load() &&
 			(c.config.retryWhen == nil || c.config.retryWhen(err))
 		if !retry {
-			return c.handleFailed(ctx, handled, err, record)
+			return c.handleFailed(ctx, handled, message.Headers, err, record)
 		}
 
 		slog.WarnContext(ctx, "Retrying a Kafka message.", "consumer", c.config.name, "topic", handled.Topic, "partition", handled.Partition, "offset", handled.Offset, "attempt", attempt, "error", err)
 		dispatch(ctx, RetryingMessage{Message: handled, Err: err, Consumer: c})
 		if sleep(c.stopping, c.config.backoffBefore(attempt)) != nil {
-			return c.handleFailed(ctx, handled, err, record)
+			return c.handleFailed(ctx, handled, message.Headers, err, record)
 		}
 	}
 }
@@ -640,10 +640,11 @@ func call(ctx context.Context, pipeline Next, message *ConsumerMessage) (err err
 }
 
 // handleFailed handles a message that failed once its retries are used: it
-// is sent to the dead letter queue, skipped, or stops the consumer. The
-// failure callback can't change what happens to the message, so its error or
-// panic is reported instead of stopping the consumer.
-func (c *Consumer) handleFailed(ctx context.Context, message *ConsumerMessage, err error, record *ckafka.Message) error {
+// is sent to the dead letter queue, with the headers it was read with, before
+// middleware changed them, skipped, or stops the consumer. The failure
+// callback can't change what happens to the message, so its error or panic
+// is reported instead of stopping the consumer.
+func (c *Consumer) handleFailed(ctx context.Context, message *ConsumerMessage, headers map[string]string, err error, record *ckafka.Message) error {
 	c.failure = err
 	laravel.Report(ctx, fmt.Errorf("kafka: the consumer %s failed to handle the message at offset %d of %s [%d]: %w", c.config.name, message.Offset, message.Topic, message.Partition, err))
 	dispatch(ctx, MessageFailed{Message: message, Err: err, Consumer: c})
@@ -653,7 +654,7 @@ func (c *Consumer) handleFailed(ctx context.Context, message *ConsumerMessage, e
 	case c.config.dlq != "":
 		c.outcome = sentToDLQ
 
-		return c.sendToDLQ(ctx, message, err, record)
+		return c.sendToDLQ(ctx, message, headers, err, record)
 	case c.config.skipFailed != nil && c.config.skipFailed(err):
 		c.outcome = skipped
 		dispatch(ctx, MessageSkipped{Message: message, Err: err, Consumer: c})
@@ -685,8 +686,8 @@ func (c *Consumer) notifyFailure(ctx context.Context, message *ConsumerMessage, 
 // original payload, key and headers, and headers describing the error. It
 // waits for the delivery, so the offset of the message is only stored once
 // the dead letter queue has it.
-func (c *Consumer) sendToDLQ(ctx context.Context, message *ConsumerMessage, failure error, record *ckafka.Message) error {
-	headers := maps.Clone(message.Headers)
+func (c *Consumer) sendToDLQ(ctx context.Context, message *ConsumerMessage, headers map[string]string, failure error, record *ckafka.Message) error {
+	headers = maps.Clone(headers)
 	headers["kafka_throwable_message"] = failure.Error()
 	headers["kafka_throwable_code"] = strconv.Itoa(int(errorCode(failure)))
 	headers["kafka_throwable_class_name"] = fmt.Sprintf("%T", rootCause(failure))

@@ -49,6 +49,8 @@ func SetTenant(ctx context.Context, message *kafka.ConsumerMessage, next kafka.N
 
 The same middleware handles every message, so don't keep state about a single message in the variables it captures.
 
+Each attempt at handling a message gets its own copy of the headers, so a middleware that changes them only changes them for that attempt. A retry starts again from the headers read from Kafka, and a message sent to the dead letter queue keeps the headers it was read with.
+
 ### Registering middlewares
 
 In a [consumer class](/consuming-messages/class-structure), list the middlewares in the `Middleware` field of its options:

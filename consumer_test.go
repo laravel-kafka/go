@@ -267,6 +267,39 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 	events.AssertDispatched(func(e kafka.MessageSentToDLQ) bool { return e.Topic == "orders-dlq" && e.Key == "1" })
 }
 
+func TestHeadersChangedByMiddlewareStayWithTheirAttempt(t *testing.T) {
+	t.Parallel()
+	cluster := newCluster(t, "orders", "orders-dlq")
+	cluster.produce("orders", &ckafka.Message{
+		Value:   []byte(`{"id":1}`),
+		Headers: []ckafka.Header{{Key: "source", Value: []byte("checkout")}},
+	})
+	client := cluster.app(nil)
+	var seen []string
+	handler := &recorder{failures: []error{errors.New("first"), errors.New("second")}}
+
+	consume(t, client.Context(), kafka.NewConsumer("orders").
+		WithMiddleware(func(ctx context.Context, message *kafka.ConsumerMessage, next kafka.Next) error {
+			seen = append(seen, message.Headers["attempts"])
+			message.Headers["attempts"] += "+"
+			message.Headers["source"] = "middleware"
+
+			return next(ctx, message)
+		}).
+		UsingHandler(handler).
+		RetryFailedMessages(1).
+		WithDLQ().
+		StopAfterMessages(1))
+
+	if !slices.Equal(seen, []string{"", ""}) {
+		t.Errorf("middleware saw the attempts header %q, want each attempt to start from the headers read from Kafka", seen)
+	}
+	dead := cluster.read("orders-dlq", 1)[0]
+	if header(dead, "source") != "checkout" || header(dead, "attempts") != "" {
+		t.Errorf("got headers %v, want the headers read from Kafka", dead.Headers)
+	}
+}
+
 func TestMessagesThatCantBeDeserializedFailWithoutReachingTheHandler(t *testing.T) {
 	t.Parallel()
 	cluster := newCluster(t, "orders")

@@ -170,10 +170,13 @@ func (m *ConsumerMessage) ID() string {
 	return m.Headers[key]
 }
 
-// withAttempts returns a copy of m holding the given attempt number.
+// withAttempts returns a copy of m holding the given attempt number, with
+// headers of its own, so the headers middleware change in one attempt don't
+// leak into the next one.
 func (m *ConsumerMessage) withAttempts(attempts int) *ConsumerMessage {
 	c := *m
 	c.Attempts = attempts
+	c.Headers = maps.Clone(m.Headers)
 
 	return &c
 }
