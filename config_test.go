@@ -9,7 +9,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 func TestTheDefaultConnectionIsReadFromTheEnvironment(t *testing.T) {

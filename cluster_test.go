@@ -7,7 +7,7 @@ import (
 	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.laravel.com/laraveltest"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 // cluster is a Kafka cluster running in the test's process, librdkafka's mock

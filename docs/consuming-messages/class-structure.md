@@ -18,7 +18,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 	"go.laravel.com/model"
 
 	"app/models"

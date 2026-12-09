@@ -99,7 +99,7 @@ const consumersFile = `// Package consumers holds the application's Kafka consum
 // make:kafka-consumer writes each one and adds it to All.
 package consumers
 
-import "github.com/mateusjunges/laravel-kafka-go"
+import "go.laravelkafka.com"
 
 // All are the application's Kafka consumers, which kafka:consume runs by
 // name.
@@ -115,7 +115,7 @@ func consumerStub(pkg, typeName string) []byte {
 import (
 	"context"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 type %[2]s struct{}

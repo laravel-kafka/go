@@ -11,7 +11,7 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 // StoreOrder is a consumer definition, recording the orders it handles.

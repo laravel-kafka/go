@@ -37,7 +37,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 func AlertUndeliveredMessage(ctx context.Context, e kafka.MessageDeliveryFailed) error {

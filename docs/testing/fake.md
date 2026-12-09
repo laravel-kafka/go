@@ -12,8 +12,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/mateusjunges/laravel-kafka-go"
-	"github.com/mateusjunges/laravel-kafka-go/kafkatest"
+	"go.laravelkafka.com"
+	"go.laravelkafka.com/kafkatest"
 
 	"app/tests"
 )

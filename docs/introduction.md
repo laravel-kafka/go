@@ -26,7 +26,7 @@ package consumers
 import (
 	"context"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 type StoreOrder struct{}
@@ -60,7 +60,7 @@ If you already know the PHP package, most of what you know applies here. Method 
 ## We have badges!
 
 <section class="article_badges">
-    <a href="https://pkg.go.dev/github.com/mateusjunges/laravel-kafka-go"><img src="https://pkg.go.dev/badge/github.com/mateusjunges/laravel-kafka-go.svg" alt="Go reference"></a>
+    <a href="https://pkg.go.dev/go.laravelkafka.com"><img src="https://pkg.go.dev/badge/go.laravelkafka.com.svg" alt="Go reference"></a>
     <a href="https://github.com/mateusjunges/laravel-kafka-go/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-brightgreen.svg?style=flat" alt="License"></a>
     <a href="https://github.com/mateusjunges/laravel-kafka-go/actions/workflows/tests.yml"><img src="https://github.com/mateusjunges/laravel-kafka-go/actions/workflows/tests.yml/badge.svg" alt="Continuous integration"></a>
 </section>

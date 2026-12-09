@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 func TestMessagesKeepTheirIDWhenTheirHeadersAreReplaced(t *testing.T) {

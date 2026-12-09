@@ -19,7 +19,7 @@ import (
 	"context"
 	"encoding/xml"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 type XMLSerializer struct{}
@@ -52,7 +52,7 @@ import (
 
 	"github.com/confluentinc/confluent-kafka-go/v2/schemaregistry/serde/avrov2"
 
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 )
 
 type AvroSerializer struct {

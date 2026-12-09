@@ -6,7 +6,7 @@ weight: 3
 From your application's root directory, add the package with `go get`:
 
 ```shell
-go get github.com/mateusjunges/laravel-kafka-go
+go get go.laravelkafka.com
 ```
 
 Then list the package in `Packages`, in `bootstrap/app.go`:
@@ -15,7 +15,7 @@ Then list the package in `Packages`, in `bootstrap/app.go`:
 package bootstrap
 
 import (
-	"github.com/mateusjunges/laravel-kafka-go"
+	"go.laravelkafka.com"
 	laravel "go.laravel.com"
 )
 
