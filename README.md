@@ -1,5 +1,5 @@
 # Laravel Kafka for Go
-![art/laravel-kafka.png](https://raw.githubusercontent.com/mateusjunges/laravel-kafka/master/art/laravel-kafka.png)
+![art/laravel-kafka.png](art/laravel-kafka.png)
 
 [![Latest Version](https://img.shields.io/github/v/tag/mateusjunges/laravel-kafka-go?label=Latest%20version)](https://github.com/mateusjunges/laravel-kafka-go/tags)
 [![Go Reference](https://pkg.go.dev/badge/go.laravelkafka.com.svg)](https://pkg.go.dev/go.laravelkafka.com)
@@ -13,7 +13,7 @@ This package is a port of the [Laravel Kafka](https://github.com/mateusjunges/la
 # Sponsor my work!
 If you think this package helped you in any way, you can sponsor me on GitHub!
 
-[![Sponsor Me](https://raw.githubusercontent.com/mateusjunges/laravel-kafka/master/art/sponsor.png)](https://github.com/sponsors/mateusjunges)
+[![Sponsor Me](art/sponsor.png)](https://github.com/sponsors/mateusjunges)
 
 - My personal website: https://mateusjunges.com
 - Follow me on Twitter: https://twitter.com/mateusjungess
