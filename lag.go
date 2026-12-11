@@ -10,6 +10,14 @@ import (
 	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 )
 
+// Lag returns how far behind a consumer group is on the given topics, read
+// through the default connection, like [Connection.Lag]:
+//
+//	lags, err := kafka.Lag(ctx, "orders-group", "orders")
+func Lag(ctx context.Context, groupID string, topics ...string) ([]PartitionLag, error) {
+	return Use("").Lag(ctx, groupID, topics...)
+}
+
 // PartitionLag is how far behind a consumer group is on a partition.
 type PartitionLag struct {
 	Topic     string
@@ -31,7 +39,8 @@ type PartitionLag struct {
 // each of their partitions, comparing the offsets the group committed with
 // the high watermarks of the partitions. The group isn't joined, so its
 // consumers aren't rebalanced. It waits up to ten seconds for Kafka, or until
-// ctx ends.
+// ctx ends. When the application is faked, it returns no lag without
+// connecting to Kafka.
 func (c *Connection) Lag(ctx context.Context, groupID string, topics ...string) ([]PartitionLag, error) {
 	k := From(ctx)
 	if k.fake.Load() != nil {

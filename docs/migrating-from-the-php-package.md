@@ -23,8 +23,11 @@ Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` become
 | `Kafka::flush()` | `kafka.Flush(ctx)` |
 | `Kafka::connection('analytics')` | `kafka.Use("analytics")` |
 | `Kafka::connection()->producer()` | `kafka.Use("").Producer(ctx)` |
+| `Kafka::transaction($callback)` | `kafka.Transaction(ctx, callback)` |
+| `Kafka::transaction($callback, attempts: 5)` | `kafka.TransactionWithAttempts(ctx, 5, callback)` |
 | `Kafka::connection('payments')->transaction($callback, attempts: 5)` | `kafka.Use("payments").TransactionWithAttempts(ctx, 5, callback)` |
-| `Kafka::connection()->lag('orders', ['orders'])` | `kafka.Use("").Lag(ctx, "orders", "orders")` |
+| `Kafka::lag('orders', ['orders'])` | `kafka.Lag(ctx, "orders", "orders")` |
+| `Kafka::connection('analytics')->lag('orders', ['orders'])` | `kafka.Use("analytics").Lag(ctx, "orders", "orders")` |
 | `Kafka::consumer(['orders'])` | `kafka.NewConsumer("orders")` |
 | `Kafka::connection('analytics')->consumer(['page-views'])` | `kafka.Use("analytics").Consumer("page-views")` |
 | `Kafka::consumerFor(OrdersConsumer::class)` | `kafka.ConsumerFor(consumers.Orders{})` |

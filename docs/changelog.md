@@ -27,6 +27,8 @@ Publishing through a connection with a `transactional.id` outside of `Transactio
 
 Initializing, committing and aborting transactions now wait for Kafka for up to 30 seconds by default. Before, they waited forever unless the context given to `Transaction` had a deadline. The new `ProducerConfig.TransactionTimeout` field changes how long each call waits, an earlier deadline of the context still applies, and the configuration is refused when the timeout is negative, with zero meaning the default. When a commit or an abort times out on every attempt, librdkafka keeps it running and rejected every later transaction with a "Conflicting commit_transaction API call is already in progress" error, so the connection could not run another transaction until the process restarted. The connection now replaces its producer in that case, without aborting a commit that may still succeed, and Kafka completes or aborts the pending transaction once the new producer initializes its transactions.
 
+The new `kafka.Transaction`, `kafka.TransactionWithAttempts` and `kafka.Lag` functions run on the default connection, like `kafka.Publish` and `kafka.PublishSync`, so `kafka.Transaction(ctx, fn)` is the same as `kafka.Use("").Transaction(ctx, fn)`, and `kafka.Lag(ctx, "orders-group", "orders")` the same as `kafka.Use("").Lag(ctx, "orders-group", "orders")`.
+
 ## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.

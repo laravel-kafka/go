@@ -94,6 +94,18 @@ Kafka reports some transaction errors as temporary. When committing or aborting 
 err := kafka.Use("payments").TransactionWithAttempts(ctx, 5, publishPayment)
 ```
 
+When the default connection is the transactional one, `kafka.Transaction` and `kafka.TransactionWithAttempts` run the transaction on it, as `kafka.Publish` publishes through it:
+
+```go
+err := kafka.Transaction(ctx, func(ctx context.Context) error {
+	if err := kafka.Publish("ledger").WithBody(entry).Send(ctx); err != nil {
+		return err
+	}
+
+	return kafka.Publish("invoices").WithBody(invoice).Send(ctx)
+})
+```
+
 Initializing transactions, which happens before the first one, and committing or aborting a transaction wait for the transaction coordinator of the cluster, and for a commit, for its messages to be delivered. Each of these calls waits for up to 30 seconds by default, or until the deadline of the context given to `Transaction` when it is earlier, and a timeout is retried like the other retriable errors, so a transaction can block for several times that long on an unreachable cluster. Keep this in mind for requests and queued jobs with their own timeouts, and give the context a deadline to bound the whole transaction. You can change how long each call waits with the `TransactionTimeout` field of the producer configuration of the connection:
 
 ```go
