@@ -96,4 +96,8 @@ As the function may run more than once, avoid side effects in it other than publ
 
 The connection has a single producer, so its transactions run one at a time, and messages published through it by other goroutines while a transaction runs belong to the transaction.
 
+Some errors are fatal, such as a producer being fenced off. `Transaction` returns them without aborting the transaction, as the producer can't be used anymore. The connection then closes that producer, reporting the messages it still had as failed deliveries, and the next message or transaction on the connection uses a new producer. The same happens after any fatal error of a producer, inside a transaction or not, and `HasFatalError` tells whether a producer had one. As the connection replaces its producer, get it with `Producer` whenever you need it instead of keeping it.
+
+Transactions can't be nested: starting a transaction on a connection with the context the function of another transaction on the same connection receives returns `kafka.ErrNestedTransaction`.
+
 [rdkafka_config]:https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md

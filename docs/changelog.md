@@ -21,6 +21,8 @@ The event names follow the PHP package too. `CouldNotPublishMessage` was renamed
 
 Failures are reported once. A message `kafka.PublishSync` could not deliver is no longer logged, since `Send` returns its error. When a failed message stops the consumer, `kafka:consume` prints the error and exits with status 1 without reporting it a second time, as the consumer already reported the failed message.
 
+A connection now replaces its producer after a fatal error, such as the producer being fenced off by a newer one with the same `transactional.id`. Before, the connection kept the producer librdkafka could no longer use, so every later message and transaction on it failed until the process restarted. The producer records the fatal errors of its transactions, of publishing and of librdkafka's error events, and the new `Producer.HasFatalError` method tells whether it had one. The connection closes a replaced producer once its running transaction ends, reporting the messages it still had as failed deliveries, which also ends its goroutines and librdkafka threads. `Transaction` returns such errors without aborting the transaction, and starting a transaction inside another one on the same connection now returns the new `kafka.ErrNestedTransaction` error instead of waiting forever.
+
 ## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.

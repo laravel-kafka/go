@@ -67,6 +67,8 @@ The callbacks registered with `onDeliveryReport()`, `onError()`, `onLog()` and `
 
 Message keys and header values are strings. Bodies are any value the serializer accepts, as JSON by default, and a nil body is published as an empty payload, a tombstone, where PHP publishes `[]`.
 
+After a fatal error, like being fenced off by a newer transactional producer, the connection replaces its producer, as v3 does, and the producer's `HasFatalError()` matches `hasFatalError()`. Where v3 throws a `TransactionFatalErrorException`, `Transaction` returns the error librdkafka reported, as it does for every other transaction error, and the producer's `HasFatalError()` then returns true. A nested transaction returns `kafka.ErrNestedTransaction` instead of throwing a `LogicException`.
+
 `PendingMessage::getMessage()` becomes `Message()`. To know the id of a message before publishing it, build it with `kafka.NewMessage()` and give it to `WithMessage`.
 
 ## Consumer classes become definitions

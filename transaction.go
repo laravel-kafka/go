@@ -32,17 +32,29 @@ func (c *Connection) Transaction(ctx context.Context, fn func(ctx context.Contex
 // aborted and fn runs again, up to the given number of attempts. When fn
 // returns an error, the transaction is aborted and the error returned.
 //
+// Some errors are fatal, such as the producer being fenced off by a newer one
+// with the same transactional.id. They are returned without aborting the
+// transaction, as the producer can't be used anymore, and the connection
+// replaces the producer, so the next message or transaction uses a new one.
+//
 // The connection has a single producer, so transactions on it run one at a
 // time, and messages published through it by other goroutines while a
-// transaction runs belong to the transaction.
+// transaction runs belong to the transaction. Transactions can't be nested:
+// starting one with the context fn receives, on the same connection, returns
+// [ErrNestedTransaction].
 func (c *Connection) TransactionWithAttempts(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
 	k := From(ctx)
-	if k.fake.Load() != nil {
-		return fn(ctx)
-	}
 	conn, err := k.connection(c.name)
 	if err != nil {
 		return err
+	}
+	if ctx.Value(transactionKey{conn}) != nil {
+		return fmt.Errorf("kafka: a transaction is already running on the %q connection: %w", conn.name, ErrNestedTransaction)
+	}
+	ctx = context.WithValue(ctx, transactionKey{conn}, true)
+
+	if k.fake.Load() != nil {
+		return fn(ctx)
 	}
 	if _, ok := mergeOptions(conn.config.Options, conn.config.Producer.Options)["transactional.id"]; !ok {
 		return fmt.Errorf("kafka: transactions need a transactional.id in the producer options of the %q connection", conn.name)
@@ -55,20 +67,33 @@ func (c *Connection) TransactionWithAttempts(ctx context.Context, attempts int, 
 	return producer.transaction(ctx, max(attempts, 1), fn)
 }
 
+// ErrNestedTransaction is returned when a transaction starts inside another
+// one on the same connection, which would wait for itself forever, as the
+// connection runs its transactions one at a time.
+var ErrNestedTransaction = errors.New("kafka: transactions can't be nested")
+
+// transactionKey marks the context of a transaction on a connection.
+type transactionKey struct {
+	conn *connection
+}
+
 func (p *Producer) transaction(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
 	p.transactions.Lock()
 	defer p.transactions.Unlock()
 
+	if p.closed {
+		return p.errClosed()
+	}
 	if !p.transactionsReady {
 		if err := p.client.InitTransactions(ctx); err != nil {
-			return fmt.Errorf("kafka: initializing the transactions of the %q connection: %w", p.connection, err)
+			return fmt.Errorf("kafka: initializing the transactions of the %q connection: %w", p.connection, p.observe(err))
 		}
 		p.transactionsReady = true
 	}
 
 	for attempt := 1; ; attempt++ {
 		if err := p.client.BeginTransaction(); err != nil {
-			return fmt.Errorf("kafka: beginning a transaction on the %q connection: %w", p.connection, err)
+			return fmt.Errorf("kafka: beginning a transaction on the %q connection: %w", p.connection, p.observe(err))
 		}
 
 		err := fn(ctx)
@@ -79,13 +104,13 @@ func (p *Producer) transaction(ctx context.Context, attempts int, fn func(ctx co
 			}
 		}
 
-		var kafkaErr ckafka.Error
-		if errors.As(err, &kafkaErr) && kafkaErr.IsFatal() {
+		if p.HasFatalError() {
 			// The producer can't be used anymore, so there is no transaction
 			// left to abort.
 			return err
 		}
 		p.abortTransaction(ctx)
+		var kafkaErr ckafka.Error
 		if !errors.As(err, &kafkaErr) || !kafkaErr.TxnRequiresAbort() || attempt >= attempts {
 			return err
 		}
@@ -96,7 +121,7 @@ func (p *Producer) transaction(ctx context.Context, attempts int, fn func(ctx co
 // says the commit may succeed later.
 func (p *Producer) commitTransaction(ctx context.Context, attempts int) error {
 	for attempt := 1; ; attempt++ {
-		err := p.client.CommitTransaction(ctx)
+		err := p.observe(p.client.CommitTransaction(ctx))
 		var kafkaErr ckafka.Error
 		if err == nil || !errors.As(err, &kafkaErr) || !kafkaErr.IsRetriable() || attempt >= attempts {
 			return err
@@ -107,7 +132,7 @@ func (p *Producer) commitTransaction(ctx context.Context, attempts int) error {
 // abortTransaction aborts the current transaction, logging a failure to do so
 // instead of hiding the error that caused it.
 func (p *Producer) abortTransaction(ctx context.Context) {
-	if err := p.client.AbortTransaction(ctx); err != nil {
+	if err := p.observe(p.client.AbortTransaction(ctx)); err != nil {
 		slog.ErrorContext(ctx, "Kafka could not abort a transaction.", "connection", p.connection, "error", err)
 	}
 }
