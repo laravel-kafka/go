@@ -96,6 +96,31 @@ func TestConsumersPassEachMessageToTheirHandler(t *testing.T) {
 	}
 }
 
+func TestTheMessageLimitIsCountedAgainOnEachCallToConsume(t *testing.T) {
+	t.Parallel()
+	cluster := newCluster(t, "orders")
+	cluster.produce("orders", values("1", "2", "3")...)
+	client := cluster.app(nil)
+	handler := &recorder{}
+
+	consumer, err := kafka.NewConsumer("orders").WithGroupID("orders").UsingHandler(handler).StopAfterMessages(1).Build(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := consumer.Consume(client.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := handler.bodies(); !slices.Equal(got, []any{float64(1), float64(2)}) {
+		t.Errorf("handled %v, want one message per call", got)
+	}
+	if consumer.ConsumedMessagesCount() != 1 {
+		t.Errorf("counted %d messages, want the messages of the last call", consumer.ConsumedMessagesCount())
+	}
+}
+
 func TestHandledMessagesAreCommitted(t *testing.T) {
 	t.Parallel()
 	cluster := newCluster(t, "orders")
@@ -482,9 +507,13 @@ func TestInvalidConsumersFailToBuild(t *testing.T) {
 		builder *kafka.ConsumerBuilder
 		want    string
 	}{
-		"no topics":        {kafka.NewConsumer(), "has no topics"},
-		"dlq without name": {kafka.NewConsumer().AssignPartitions().WithDLQ(), "dead letter queue"},
-		"negative retries": {kafka.NewConsumer("orders").RetryFailedMessages(-1), "can be negative"},
+		"no topics":              {kafka.NewConsumer(), "has no topics"},
+		"dlq without name":       {kafka.NewConsumer().AssignPartitions().WithDLQ(), "dead letter queue"},
+		"negative retries":       {kafka.NewConsumer("orders").RetryFailedMessages(-1), "can be negative"},
+		"no message limit":       {kafka.NewConsumer("orders").StopAfterMessages(0), "StopAfterMessages(0): the consumer can only stop after at least 1 message"},
+		"negative message limit": {kafka.NewConsumer("orders").StopAfterMessages(-1), "StopAfterMessages(-1)"},
+		"no time limit":          {kafka.NewConsumer("orders").StopAfter(0), "StopAfter(0s): the consumer can only stop after a positive time"},
+		"negative time limit":    {kafka.NewConsumer("orders").StopAfter(-time.Second), "StopAfter(-1s)"},
 		"rebalance and partition callbacks": {
 			kafka.NewConsumer("orders").
 				OnRebalance(func(context.Context, *ckafka.Consumer, ckafka.Event) error { return nil }).

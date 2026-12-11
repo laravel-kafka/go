@@ -147,6 +147,8 @@ The command prints a line for each message it handles, like `queue:work` prints 
 | `--max-time` | Stop after the given number of seconds. |
 | `--stop-when-empty` | Stop once there are no messages left in the assigned partitions. |
 
+`--max-messages` and `--max-time` must be a whole number of at least 1. Any other value makes the command fail with an error naming the option and the value given, before the consumer starts.
+
 You can also build the consumer yourself, for instance to run it from your own command, with the `kafka.ConsumerFor` function:
 
 ```go

@@ -141,7 +141,8 @@ func (c *Consumer) Topics() []string { return slices.Clone(c.config.topics) }
 // DLQ returns the dead letter queue of the consumer, or "" without one.
 func (c *Consumer) DLQ() string { return c.config.dlq }
 
-// ConsumedMessagesCount returns how many messages the consumer read.
+// ConsumedMessagesCount returns how many messages the consumer read since
+// [Consumer.Consume] was last called.
 func (c *Consumer) ConsumedMessagesCount() int { return int(c.consumed.Load()) }
 
 // Client returns the confluent-kafka-go consumer while the consumer consumes,
@@ -190,6 +191,7 @@ func (c *Consumer) requestStop(reason StopReason) {
 // carries ctx's values but doesn't end with it.
 func (c *Consumer) Consume(ctx context.Context) (err error) {
 	c.CancelStopConsume()
+	c.consumed.Store(0)
 	c.stopping = ctx
 	stopListening := context.AfterFunc(ctx, func() { c.requestStop(StopSignal) })
 	defer stopListening()
@@ -259,7 +261,7 @@ func (c *Consumer) reason() StopReason {
 }
 
 func (c *Consumer) messageLimitReached() bool {
-	return c.config.maxMessages >= 0 && c.consumed.Load() >= int64(c.config.maxMessages)
+	return c.config.maxMessages > 0 && c.consumed.Load() >= int64(c.config.maxMessages)
 }
 
 func (c *Consumer) timeLimitReached(started time.Time) bool {
