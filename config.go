@@ -29,10 +29,10 @@ type Config struct {
 	// KAFKA_MESSAGE_ID_KEY sets it, and it is "laravel-kafka::message-id"
 	// unless set.
 	MessageIDKey string
-	// CacheStore names the cache store keeping the signals of
-	// kafka:restart-consumers, such as "database" or "redis". KAFKA_CACHE_STORE
-	// sets it, and the application's default cache store is used when it is
-	// empty. Every server running consumers must share the store.
+	// CacheStore names the cache store keeping the signals of kafka:restart,
+	// such as "database" or "redis". KAFKA_CACHE_STORE sets it, and the
+	// application's default cache store is used when it is empty. Every
+	// server running consumers must share the store.
 	CacheStore string
 	// Consumers are the consumers kafka:consume runs by name.
 	Consumers []Definition

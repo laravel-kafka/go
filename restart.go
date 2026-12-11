@@ -17,7 +17,7 @@ import (
 	laravel "go.laravel.com"
 )
 
-// restartCacheKey is the cache key where kafka:restart-consumers stores when
+// restartCacheKey is the cache key where kafka:restart stores when
 // every consumer was asked to restart. The same keys as the PHP package.
 const restartCacheKey = "laravel-kafka:consumer:restart"
 
@@ -127,13 +127,13 @@ func (c *Consumer) restartChecker(ctx context.Context) func(ctx context.Context)
 	}
 }
 
-// restartConsumersCommand asks consumers to restart.
-type restartConsumersCommand struct{}
+// restartCommand asks consumers to restart.
+type restartCommand struct{}
 
-func (*restartConsumersCommand) Name() string        { return "kafka:restart-consumers" }
-func (*restartConsumersCommand) Description() string { return "Restart Kafka consumers" }
+func (*restartCommand) Name() string        { return "kafka:restart" }
+func (*restartCommand) Description() string { return "Restart Kafka consumers" }
 
-func (*restartConsumersCommand) Arguments() []laravel.Argument {
+func (*restartCommand) Arguments() []laravel.Argument {
 	return []laravel.Argument{{
 		Name:        "CONSUMER",
 		Description: "The consumers to restart; omit them to restart every consumer",
@@ -141,7 +141,7 @@ func (*restartConsumersCommand) Arguments() []laravel.Argument {
 	}}
 }
 
-func (*restartConsumersCommand) Run(ctx context.Context, c *console.Console) error {
+func (*restartCommand) Run(ctx context.Context, c *console.Console) error {
 	store, name, err := restartCache(ctx)
 	if err != nil {
 		return err

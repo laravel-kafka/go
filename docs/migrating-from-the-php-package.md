@@ -39,7 +39,7 @@ Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` become
 | `->build()->consume()` | `.Build(ctx)`, then `consumer.Consume(ctx)` |
 | `new Message(...)` | `kafka.NewMessage()` and its `With` methods |
 | `php artisan kafka:consume OrdersConsumer` | `laravel kafka:consume orders` |
-| `php artisan kafka:restart-consumers` | `laravel kafka:restart-consumers` |
+| `php artisan kafka:restart` (`kafka:restart-consumers` before v3) | `laravel kafka:restart` |
 | `php artisan make:kafka-consumer OrdersConsumer` | `laravel make:kafka-consumer Orders` |
 | `Kafka::fake()` | `kafkatest.New(t, client)` |
 | `Kafka::shouldReceiveMessages([...])` | `ShouldReceiveMessages(...)` on the fake |

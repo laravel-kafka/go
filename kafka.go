@@ -68,7 +68,7 @@ func (k *Kafka) Register(app *laravel.Registrar) error {
 	app.Commands(
 		&consumeCommand{},
 		&consumersCommand{},
-		&restartConsumersCommand{},
+		&restartCommand{},
 		&makeConsumerCommand{},
 	)
 

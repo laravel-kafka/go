@@ -28,7 +28,7 @@ const (
 	// StopSignal means the context given to Consume ended, as it does when
 	// kafka:consume receives SIGINT or SIGTERM.
 	StopSignal StopReason = "signal"
-	// StopRestart means kafka:restart-consumers asked the consumer to restart.
+	// StopRestart means kafka:restart asked the consumer to restart.
 	StopRestart StopReason = "restart"
 	// StopEmpty means there were no messages left, with StopWhenEmpty.
 	StopEmpty StopReason = "empty"

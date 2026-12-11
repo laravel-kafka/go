@@ -29,7 +29,7 @@ func Options() laravel.Options {
 }
 ```
 
-The package works with its default configuration, reading the brokers and credentials from environment variables such as `KAFKA_BROKERS`. It adds the `kafka:consume`, `kafka:consumers`, `kafka:restart-consumers` and `make:kafka-consumer` commands to your application, and a `kafka:flush` tick that delivers the queued messages every second while your server, queue workers and consumers run.
+The package works with its default configuration, reading the brokers and credentials from environment variables such as `KAFKA_BROKERS`. It adds the `kafka:consume`, `kafka:consumers`, `kafka:restart` and `make:kafka-consumer` commands to your application, and a `kafka:flush` tick that delivers the queued messages every second while your server, queue workers and consumers run.
 
 ## Configuration
 
@@ -49,7 +49,7 @@ There is no configuration file to publish. `kafka.New` reads the package's `kafk
 | `KAFKA_CONSUMER_DEFAULT_TIMEOUT` | `Consumer.Timeout`, in milliseconds | `2000` |
 | `KAFKA_OFFSET_RESET` | `Consumer.Options["auto.offset.reset"]` | `latest` |
 | `KAFKA_MESSAGE_ID_KEY` | `MessageIDKey`, the header holding the id of each message | `laravel-kafka::message-id` |
-| `KAFKA_CACHE_STORE` | `CacheStore`, the cache store keeping the signals of `kafka:restart-consumers` | the default cache store |
+| `KAFKA_CACHE_STORE` | `CacheStore`, the cache store keeping the signals of `kafka:restart` | the default cache store |
 
 The default consumer group is named after your application, so applications consuming from the same cluster don't join each other's group by accident.
 
@@ -140,8 +140,8 @@ kafka.Config{
 	// The header holding the id of each message.
 	MessageIDKey: "laravel-kafka::message-id",
 
-	// The cache store keeping the signals of kafka:restart-consumers. The
-	// default cache store of the application when empty.
+	// The cache store keeping the signals of kafka:restart. The default
+	// cache store of the application when empty.
 	CacheStore: "",
 
 	// The consumers kafka:consume runs by name.
