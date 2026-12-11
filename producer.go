@@ -38,6 +38,11 @@ type Producer struct {
 	// transactions runs the transactions of the producer one at a time.
 	transactions      sync.Mutex
 	transactionsReady bool
+	// transactional tells whether the producer has a transactional.id, so it
+	// only publishes messages inside transactions, and inTransaction whether
+	// a transaction runs and is not being committed or aborted yet.
+	transactional bool
+	inTransaction atomic.Bool
 
 	// fatal tells whether the producer hit a fatal error.
 	fatal atomic.Bool
@@ -96,13 +101,14 @@ func newProducer(ctx context.Context, name string, cfg *ConnectionConfig, idKey 
 		serializer = JSONSerializer{}
 	}
 	p := &Producer{
-		connection: name,
-		config:     cfg,
-		idKey:      idKey,
-		client:     client,
-		serializer: serializer,
-		ctx:        context.WithoutCancel(ctx),
-		done:       make(chan struct{}),
+		connection:    name,
+		config:        cfg,
+		idKey:         idKey,
+		client:        client,
+		serializer:    serializer,
+		transactional: cfg.Transactional(),
+		ctx:           context.WithoutCancel(ctx),
+		done:          make(chan struct{}),
 	}
 	var handlers sync.WaitGroup
 	handlers.Go(p.handleEvents)
@@ -179,7 +185,9 @@ func (p *Producer) close() {
 }
 
 // Produce serializes message, with serializer or the connection's serializer
-// when nil, and queues it to be delivered in the background.
+// when nil, and queues it to be delivered in the background. On a connection
+// with a transactional.id, it returns a [*TransactionRequiredError] outside of
+// a transaction.
 func (p *Producer) Produce(ctx context.Context, message *Message, serializer Serializer) error {
 	return p.produce(ctx, message, serializer, nil)
 }
@@ -203,6 +211,10 @@ func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer
 }
 
 func (p *Producer) produce(ctx context.Context, message *Message, serializer Serializer, delivery chan ckafka.Event) error {
+	if p.transactional && !p.inTransaction.Load() {
+		return &TransactionRequiredError{Connection: p.connection}
+	}
+
 	// An id set in the message id header, such as one that already identifies
 	// the operation in the application, is the message's id.
 	if id, ok := message.Header(p.idKey); ok && id != message.ID() {

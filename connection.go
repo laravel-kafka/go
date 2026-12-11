@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // Connection is a connection to one of the Kafka clusters of
@@ -94,6 +95,10 @@ type connection struct {
 
 	mu     sync.Mutex
 	client *Producer
+
+	// fakeTransactions counts the transactions running on the connection
+	// while it is faked.
+	fakeTransactions atomic.Int32
 }
 
 // connection returns the named connection, or the default one for an empty

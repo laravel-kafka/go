@@ -292,6 +292,25 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 	events.AssertDispatched(func(e kafka.MessageSentToDLQ) bool { return e.Topic == "orders-dlq" && e.Key == "1" })
 }
 
+func TestTheDeadLetterQueueOfATransactionalConnectionNeedsNoTransaction(t *testing.T) {
+	t.Parallel()
+	cluster := newCluster(t, "orders", "orders-dlq")
+	cluster.produce("orders", values("1")...)
+	client := cluster.app(func(cfg *kafka.Config) {
+		conn := cfg.Connections["default"]
+		conn.Options = map[string]any{"transactional.id": "orders"}
+		conn.Producer.Options["transactional.id"] = "orders"
+		cfg.Connections["default"] = conn
+	})
+	handler := &recorder{failures: []error{errors.New("the order is invalid")}}
+
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithHandler(handler).WithDLQ().StopAfterMessages(1))
+
+	if dead := cluster.read("orders-dlq", 1)[0]; string(dead.Value) != "1" {
+		t.Errorf("got %+v", dead)
+	}
+}
+
 func TestHeadersChangedByMiddlewareStayWithTheirAttempt(t *testing.T) {
 	t.Parallel()
 	cluster := newCluster(t, "orders", "orders-dlq")

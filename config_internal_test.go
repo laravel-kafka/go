@@ -62,3 +62,30 @@ func TestOptionValuesAreFormattedForLibrdkafka(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionsWithATransactionalIDAreTransactional(t *testing.T) {
+	tests := map[string]struct {
+		options, producer map[string]any
+		want              bool
+	}{
+		"no id":                   {nil, nil, false},
+		"producer option":         {nil, map[string]any{"transactional.id": "payments"}, true},
+		"connection option":       {map[string]any{"transactional.id": "payments"}, nil, true},
+		"nil id":                  {nil, map[string]any{"transactional.id": nil}, false},
+		"empty id":                {nil, map[string]any{"transactional.id": ""}, false},
+		"empty producer override": {map[string]any{"transactional.id": "payments"}, map[string]any{"transactional.id": ""}, false},
+	}
+
+	for name, test := range tests {
+		conn := NewConnectionConfig("kafka:9092")
+		conn.Options = test.options
+		conn.Producer.Options = test.producer
+
+		if got := conn.Transactional(); got != test.want {
+			t.Errorf("%s: Transactional() = %v, want %v", name, got, test.want)
+		}
+		if _, ok := conn.producerOptions()["transactional.id"]; ok != test.want {
+			t.Errorf("%s: the producer options have a transactional.id: %v, want %v", name, ok, test.want)
+		}
+	}
+}

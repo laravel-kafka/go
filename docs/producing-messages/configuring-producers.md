@@ -86,7 +86,9 @@ err := kafka.Use("payments").Transaction(ctx, func(ctx context.Context) error {
 
 The transaction is committed once the function returns `nil`. If it returns an error, the transaction is aborted, none of its messages are delivered, and `Transaction` returns the error.
 
-Kafka reports some transaction errors as temporary. When committing fails with a retriable error, the commit is retried, and when Kafka requires the transaction to be aborted, it is aborted and the function runs again. Both happen up to 3 times, which you can change with the `TransactionWithAttempts` method:
+Kafka only accepts messages from a producer with a `transactional.id` inside a transaction, so publishing through such a connection outside the function given to `Transaction` (before the first transaction, between two of them, or after the last one) returns a `*kafka.TransactionRequiredError`, before the `PublishingMessage` event is dispatched. Faked connections behave the same way. Use a separate connection without a `transactional.id` for the messages you publish outside transactions. A `transactional.id` that is `nil` or empty, for instance read from an environment variable that is not set, leaves the connection without transactions, and `ConnectionConfig.Transactional` tells whether a connection has one.
+
+Kafka reports some transaction errors as temporary. When committing or aborting fails with a retriable error, it is retried, and when Kafka requires the transaction to be aborted, it is aborted and the function runs again. Both happen up to 3 times, which you can change with the `TransactionWithAttempts` method:
 
 ```go
 err := kafka.Use("payments").TransactionWithAttempts(ctx, 5, publishPayment)
@@ -94,7 +96,7 @@ err := kafka.Use("payments").TransactionWithAttempts(ctx, 5, publishPayment)
 
 As the function may run more than once, avoid side effects in it other than publishing messages. Kafka allows a single producer at a time for each `transactional.id`: when a producer starts a transaction, older producers using the same id are fenced off and their transactions fail. Every process publishing transactions, such as each server and each queue worker, must therefore use its own id, which is why the example includes the host name and the process id.
 
-The connection has a single producer, so its transactions run one at a time, and messages published through it by other goroutines while a transaction runs belong to the transaction.
+The connection has a single producer, so its transactions run one at a time, and messages published through it by other goroutines while a transaction runs belong to the transaction. Once the function returns, the transaction is being committed or aborted, and the connection stops accepting messages until the next transaction starts.
 
 Some errors are fatal, such as a producer being fenced off. `Transaction` returns them without aborting the transaction, as the producer can't be used anymore. The connection then closes that producer, reporting the messages it still had as failed deliveries, and the next message or transaction on the connection uses a new producer. The same happens after any fatal error of a producer, inside a transaction or not, and `HasFatalError` tells whether a producer had one. As the connection replaces its producer, get it with `Producer` whenever you need it instead of keeping it.
 

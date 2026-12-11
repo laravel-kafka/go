@@ -298,12 +298,27 @@ func (c *ConnectionConfig) saslOptions() map[string]any {
 	}
 }
 
+// Transactional tells whether the connection's producer has a
+// transactional.id, in the connection's options or its producer options, so
+// it only publishes messages inside transactions. A nil or empty
+// transactional.id, such as one read from an environment variable that is not
+// set, leaves the connection without transactions.
+func (c *ConnectionConfig) Transactional() bool {
+	value, ok := mergeOptions(c.Options, c.Producer.Options)["transactional.id"]
+
+	return ok && value != nil && optionString(value) != ""
+}
+
 // producerOptions returns the librdkafka options of the connection's
 // producer.
 func (c *ConnectionConfig) producerOptions() map[string]any {
 	options := mergeOptions(c.clientOptions(), c.Options, c.Producer.Options, c.saslOptions())
 	for _, name := range consumerOnlyOptions {
 		delete(options, name)
+	}
+	if !c.Transactional() {
+		// librdkafka would make the producer transactional with an empty id.
+		delete(options, "transactional.id")
 	}
 
 	return options
