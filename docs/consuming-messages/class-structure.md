@@ -71,11 +71,12 @@ Only `Topics` and `Handle` are required. The other fields have defaults:
 | `Backoff` | How long to wait before each retry, like the `Backoff` of a queued job, such as `[]time.Duration{time.Second, 5 * time.Second, 10 * time.Second}`. Each retry uses the next one, and the last one is used for the remaining retries. Defaults to no wait. Unlike a job, which is released back to the queue, the consumer waits and consumes nothing else meanwhile, so keep the total wait [below the poll interval](/consuming-messages/handling-failed-messages#retrying-failed-messages). |
 | `DLQ` | Whether failed messages are sent to the dead letter queue, named after the first topic followed by `-dlq`. Defaults to `false`. |
 | `DLQTopic` | The dead letter queue topic, instead of the one `DLQ` names. Defaults to `""`, which disables the dead letter queue unless `DLQ` is set. |
-| `SkipFailedMessages` | Whether failed messages are skipped when there is no dead letter queue, instead of stopping the consumer. Defaults to `false`. |
 | `Middleware` | The [middleware](/advanced-usage/middlewares) each message goes through before reaching `Handle`. |
 | `Name` | The name of the consumer, see [naming consumers](#naming-consumers). |
 
 To be notified when a message is handled as failed, add a `Failed` method. See [handling failed messages](/consuming-messages/handling-failed-messages#being-notified-of-failed-messages).
+
+Failed messages stop the consumer when there is no dead letter queue. To skip some of them instead, add a `ShouldSkipFailedMessage(err error) bool` method. It receives the error that made the message fail, so only some failures can be skipped. See [skipping failed messages](/consuming-messages/handling-failed-messages#skipping-failed-messages).
 
 ### Naming consumers
 

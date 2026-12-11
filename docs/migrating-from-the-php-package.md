@@ -72,9 +72,10 @@ A PHP consumer class extends `KafkaConsumer`. Here, a consumer is a type with a 
 
 | `KafkaConsumer` method | Go |
 | --- | --- |
-| `topics()`, `connection()`, `group()`, `tries()`, `backoff()`, `skipFailedMessages()`, `middleware()`, `name()` | The `Topics`, `Connection`, `Group`, `Tries`, `Backoff`, `SkipFailedMessages`, `Middleware` and `Name` fields of `ConsumerOptions`. `Tries` counts every attempt, including the first one, like `tries()`, and `Backoff` holds `time.Duration` values rather than seconds |
+| `topics()`, `connection()`, `group()`, `tries()`, `backoff()`, `middleware()`, `name()` | The `Topics`, `Connection`, `Group`, `Tries`, `Backoff`, `Middleware` and `Name` fields of `ConsumerOptions`. `Tries` counts every attempt, including the first one, like `tries()`, and `Backoff` holds `time.Duration` values rather than seconds |
 | `dlq()` returning `true`, or a topic | `DLQ: true`, or `DLQTopic: "orders-dlq"` |
 | `failed()` | A `Failed(ctx, message, err) error` method, whose error is reported, as for a queued job |
+| `shouldSkipFailedMessage($exception)` | A `ShouldSkipFailedMessage(err error) bool` method |
 | `configure()` | A `Configure(builder *kafka.ConsumerBuilder)` method |
 
 Handlers return an error instead of throwing, and receive the context first:

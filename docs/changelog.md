@@ -11,6 +11,8 @@ All notable changes to Laravel Kafka for Go are documented on this page.
 
 The `Retries` field of `ConsumerOptions` is replaced by `Tries`, which follows the conventions of queued jobs. It counts every attempt including the first one, like the `Tries` of `queue.Options`, so the last attempt is the one where the `Attempts` of the message equal `Tries`, and `0` or `1` handle a message once without retrying it. A consumer with `Retries: 3` now sets `Tries: 4`. A negative `Tries` makes `Build` fail. `Backoff` keeps its meaning, which already matched the `Backoff` of a queued job: each retry uses the next entry, and the last one repeats. `RetryFailedMessages` on the consumer builder still takes the number of retries.
 
+The `SkipFailedMessages` field of `ConsumerOptions` is replaced by an optional `ShouldSkipFailedMessage(err error) bool` method on consumer definitions, described by the `Skipper` interface, like the `shouldSkipFailedMessage` method of PHP consumer classes. It receives the error that made the message fail, so a definition can skip only some failures without calling `SkipFailedMessagesWhen` from its `Configure` method. It is asked once per failed message, after its retries are used, and isn't asked when the message is sent to a dead letter queue. A definition with `SkipFailedMessages: true` now has a `ShouldSkipFailedMessage` method returning `true`. The `SkipFailedMessages` and `SkipFailedMessagesWhen` methods of the consumer builder are unchanged.
+
 ## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.

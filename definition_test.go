@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/laraveltest"
 
 	"go.laravelkafka.com"
+	"go.laravelkafka.com/kafkatest"
 )
 
 // StoreOrder is a consumer definition, recording the orders it handles.
@@ -186,7 +187,11 @@ type retriedConsumer struct {
 }
 
 func (r *retriedConsumer) ConsumerOptions() kafka.ConsumerOptions {
-	return kafka.ConsumerOptions{Topics: []string{"orders"}, Tries: r.tries, SkipFailedMessages: true}
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, Tries: r.tries}
+}
+
+func (*retriedConsumer) ShouldSkipFailedMessage(error) bool {
+	return true
 }
 
 func (r *retriedConsumer) Handle(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
@@ -222,6 +227,130 @@ func TestDefinitionsMustTryEachMessageAtLeastOnce(t *testing.T) {
 	_, err := kafka.ConsumerFor(&retriedConsumer{tries: -1}).Build(client.Context())
 
 	if err == nil || !strings.Contains(err.Error(), `the Tries of the consumer "retried-consumer" is -1: a consumer must try each message at least once`) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// skippingConsumer is a definition whose handler fails for the messages whose
+// body is "fail", with an error naming the attempt, and which skips the
+// failures for which skip returns true.
+type skippingConsumer struct {
+	tries   int
+	dlq     bool
+	skip    func(err error) bool
+	handled []any
+	asked   []error
+}
+
+func (s *skippingConsumer) ConsumerOptions() kafka.ConsumerOptions {
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, Tries: s.tries, DLQ: s.dlq}
+}
+
+func (s *skippingConsumer) Handle(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
+	s.handled = append(s.handled, message.Body)
+	if message.Body == "fail" {
+		return fmt.Errorf("attempt %d: %w", message.Attempts, errInvalidOrder)
+	}
+
+	return nil
+}
+
+func (s *skippingConsumer) ShouldSkipFailedMessage(err error) bool {
+	s.asked = append(s.asked, err)
+
+	return s.skip(err)
+}
+
+var errInvalidOrder = errors.New("invalid order")
+
+func consumeFaked(t *testing.T, definition kafka.Definition, bodies ...any) error {
+	t.Helper()
+	client := newApp(t, nil)
+	messages := make([]*kafka.ConsumerMessage, len(bodies))
+	for i, body := range bodies {
+		messages[i] = &kafka.ConsumerMessage{Topic: "orders", Offset: int64(i), Body: body}
+	}
+	kafkatest.New(t, client).ShouldReceiveMessages(messages...)
+
+	consumer, err := kafka.ConsumerFor(definition).Build(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return consumer.Consume(client.Context())
+}
+
+func TestDefinitionsDecideWhichFailedMessagesAreSkipped(t *testing.T) {
+	t.Parallel()
+	definition := &skippingConsumer{skip: func(err error) bool { return errors.Is(err, errInvalidOrder) }}
+
+	err := consumeFaked(t, definition, "fail", "works")
+
+	if err != nil || len(definition.handled) != 2 {
+		t.Errorf("got %v, handled %v", err, definition.handled)
+	}
+	if len(definition.asked) != 1 || !errors.Is(definition.asked[0], errInvalidOrder) {
+		t.Errorf("asked %v", definition.asked)
+	}
+}
+
+func TestDefinitionsStopWhenTheyDoNotSkipTheFailure(t *testing.T) {
+	t.Parallel()
+	definition := &skippingConsumer{skip: func(error) bool { return false }}
+
+	err := consumeFaked(t, definition, "fail", "works")
+
+	var stopped *kafka.StoppedOnFailureError
+	if !errors.As(err, &stopped) || !errors.Is(err, errInvalidOrder) || len(definition.handled) != 1 {
+		t.Errorf("got %v, handled %v", err, definition.handled)
+	}
+}
+
+func TestDefinitionsAreAskedToSkipOnceAfterTheLastTry(t *testing.T) {
+	t.Parallel()
+	definition := &skippingConsumer{tries: 3, skip: func(error) bool { return true }}
+
+	if err := consumeFaked(t, definition, "fail"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(definition.handled) != 3 || len(definition.asked) != 1 || !strings.HasPrefix(definition.asked[0].Error(), "attempt 3:") {
+		t.Errorf("handled %v, asked %v", definition.handled, definition.asked)
+	}
+}
+
+func TestDefinitionsAreNotAskedToSkipMessagesSentToTheDeadLetterQueue(t *testing.T) {
+	t.Parallel()
+	definition := &skippingConsumer{dlq: true, skip: func(error) bool { return false }}
+
+	if err := consumeFaked(t, definition, "fail"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(definition.asked) != 0 {
+		t.Errorf("asked %v", definition.asked)
+	}
+}
+
+// failingConsumer is a definition without a ShouldSkipFailedMessage method,
+// whose handler always fails.
+type failingConsumer struct{}
+
+func (failingConsumer) ConsumerOptions() kafka.ConsumerOptions {
+	return kafka.ConsumerOptions{Topics: []string{"orders"}}
+}
+
+func (failingConsumer) Handle(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error {
+	return errInvalidOrder
+}
+
+func TestDefinitionsDoNotSkipFailedMessagesByDefault(t *testing.T) {
+	t.Parallel()
+
+	err := consumeFaked(t, failingConsumer{}, "fail")
+
+	var stopped *kafka.StoppedOnFailureError
+	if !errors.As(err, &stopped) {
 		t.Errorf("got %v", err)
 	}
 }

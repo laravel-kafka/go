@@ -148,6 +148,16 @@ consumer, err := kafka.NewConsumer("orders").
 
 When the function returns `false`, the consumer stops, as it would without `SkipFailedMessagesWhen`. The function receives the error returned while processing the message, not an error returned by the failure callback, and it is not called when the message is sent to a dead letter queue.
 
+[Consumer types](/consuming-messages/class-structure) decide it with a `ShouldSkipFailedMessage` method, which receives the error the same way. Without the method, failed messages are not skipped:
+
+```go
+func (StoreOrder) ShouldSkipFailedMessage(err error) bool {
+	return errors.Is(err, orders.ErrInvalidOrder)
+}
+```
+
+Return `true` to skip every failed message, like calling `SkipFailedMessages`. The method is asked once per failed message, after its retries are used, with the error of the last attempt.
+
 ## Being notified of failed messages
 
 To run some code when a message is handled as failed, once its retries are used, give a [consumer type](/consuming-messages/class-structure) a `Failed` method:
