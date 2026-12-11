@@ -80,6 +80,50 @@ func TestMessagesThatCantBeDeliveredFailWhenSentSynchronously(t *testing.T) {
 	})
 }
 
+func TestQueuedMessagesThatCantBeDeliveredAreLogged(t *testing.T) {
+	logs := captureLogs(t)
+	cluster := newCluster(t, "orders")
+	client := cluster.app(func(cfg *kafka.Config) {
+		cfg.Connections["default"].Producer.Options["message.timeout.ms"] = 300
+	})
+	if err := cluster.mock.SetBrokerDown(1); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := kafka.Publish("orders").WithBody("paid").Send(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_ = kafka.Flush(client.Context())
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), `msg="Kafka could not deliver a message."`) {
+		if time.Now().After(deadline) {
+			t.Fatalf("got logs %q, want the undelivered message", logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSyncMessagesThatCantBeDeliveredAreNotLoggedAgain(t *testing.T) {
+	logs := captureLogs(t)
+	cluster := newCluster(t, "orders")
+	client := cluster.app(func(cfg *kafka.Config) {
+		cfg.Connections["default"].Producer.Options["message.timeout.ms"] = 300
+	})
+	if err := cluster.mock.SetBrokerDown(1); err != nil {
+		t.Fatal(err)
+	}
+
+	err := kafka.PublishSync("orders").WithBody("paid").Send(client.Context())
+
+	if err == nil {
+		t.Fatal("the message was delivered")
+	}
+	if got := logs.String(); strings.Contains(got, "Kafka could not deliver a message.") {
+		t.Errorf("got logs %q, want the failure only returned", got)
+	}
+}
+
 func TestFlushingFailsWhenMessagesAreStillUndelivered(t *testing.T) {
 	cluster := newCluster(t, "orders")
 	client := cluster.app(func(cfg *kafka.Config) {
@@ -88,7 +132,7 @@ func TestFlushingFailsWhenMessagesAreStillUndelivered(t *testing.T) {
 		conn.Producer.FlushTimeout = 50 * time.Millisecond
 		cfg.Connections["default"] = conn
 	})
-	events := eventtest.New(client, eventtest.Only(kafka.CouldNotPublishMessage{}))
+	events := eventtest.New(client, eventtest.Only(kafka.PublishingFailed{}))
 	if err := cluster.mock.SetBrokerDown(1); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +146,7 @@ func TestFlushingFailsWhenMessagesAreStillUndelivered(t *testing.T) {
 	if !errors.As(err, &undelivered) || undelivered.Undelivered != 1 || undelivered.Connection != "default" {
 		t.Fatalf("got %v, want a CouldNotPublishError", err)
 	}
-	events.AssertDispatchedTimes[kafka.CouldNotPublishMessage](1)
+	events.AssertDispatchedTimes[kafka.PublishingFailed](1)
 }
 
 func TestTheFlushTickDeliversQueuedMessages(t *testing.T) {

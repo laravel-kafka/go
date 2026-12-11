@@ -25,7 +25,7 @@ func TestPostIsMarkedAsPublished(t *testing.T) {
 	// Now, build your consumer and start consuming messages. It consumes only the
 	// messages given to ShouldReceiveMessages:
 	consumer, err := kafka.NewConsumer("mark-post-as-published-topic").
-		WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
+		WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
 			_, err := db.Table("posts").
 				WhereEq("id", message.Body.(map[string]any)["post_id"]).
 				Update(ctx, db.Values{"status": "published"})

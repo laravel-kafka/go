@@ -18,7 +18,7 @@ consumer := kafka.NewConsumer("orders").
 			laravel.Report(ctx, err)
 		}
 	}).
-	UsingHandler(OrderHandler{})
+	WithHandler(OrderHandler{})
 ```
 
 Without arguments, both methods apply to every partition assigned to the consumer. To pause or resume only some partitions, pass them:

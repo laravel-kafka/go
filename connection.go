@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // Connection is a connection to one of the Kafka clusters of
@@ -48,7 +49,10 @@ func (c *Connection) Flush(ctx context.Context) error {
 }
 
 // Producer returns the connection's producer, creating it on first use. Every
-// message published through the connection shares it.
+// message published through the connection shares it. After a fatal error,
+// or a transaction commit or abort that timed out on every attempt, the
+// connection closes its producer and creates a new one, so get the producer
+// again instead of keeping it.
 func (c *Connection) Producer(ctx context.Context) (*Producer, error) {
 	conn, err := From(ctx).connection(c.name)
 	if err != nil {
@@ -84,6 +88,30 @@ func Flush(ctx context.Context) error {
 	return From(ctx).flush(ctx)
 }
 
+// Transaction runs fn in a Kafka transaction on the default connection, like
+// [Connection.Transaction], so the messages fn publishes through the default
+// connection are delivered all together, or not at all:
+//
+//	err := kafka.Transaction(ctx, func(ctx context.Context) error {
+//		if err := kafka.Publish("payments").WithBody(payment).Send(ctx); err != nil {
+//			return err
+//		}
+//
+//		return kafka.Publish("ledger").WithBody(entry).Send(ctx)
+//	})
+//
+// The default connection's producer options must have a transactional.id.
+func Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	return Use("").Transaction(ctx, fn)
+}
+
+// TransactionWithAttempts runs fn in a Kafka transaction on the default
+// connection, retrying it up to the given number of attempts, like
+// [Connection.TransactionWithAttempts].
+func TransactionWithAttempts(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
+	return Use("").TransactionWithAttempts(ctx, attempts, fn)
+}
+
 // connection is the state of a connection in one application.
 type connection struct {
 	name   string
@@ -92,6 +120,10 @@ type connection struct {
 
 	mu     sync.Mutex
 	client *Producer
+
+	// fakeTransactions counts the transactions running on the connection
+	// while it is faked.
+	fakeTransactions atomic.Int32
 }
 
 // connection returns the named connection, or the default one for an empty
@@ -136,13 +168,14 @@ func (k *Kafka) flush(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// producer returns the connection's producer, creating it on first use.
+// producer returns the connection's producer, creating it on first use, and
+// again after a fatal error or a transaction that timed out.
 func (c *connection) producer(ctx context.Context) (*Producer, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.client != nil {
-		return c.client, nil
+	if producer := c.current(); producer != nil {
+		return producer, nil
 	}
 	producer, err := newProducer(ctx, c.name, c.config, c.idKey)
 	if err != nil {
@@ -153,10 +186,24 @@ func (c *connection) producer(ctx context.Context) (*Producer, error) {
 	return producer, nil
 }
 
+// current returns the connection's producer, if it has one. librdkafka can't
+// use a producer after a fatal error, like being fenced off by a newer
+// transactional producer, nor run another transaction on it after a commit or
+// an abort timed out on every attempt, so such a producer is closed in the
+// background and forgotten. Its caller must hold c.mu.
+func (c *connection) current() *Producer {
+	if c.client != nil && c.client.replaceable() {
+		go c.client.close()
+		c.client = nil
+	}
+
+	return c.client
+}
+
 // flush flushes the connection's producer, if it has one.
 func (c *connection) flush(ctx context.Context) error {
 	c.mu.Lock()
-	producer := c.client
+	producer := c.current()
 	c.mu.Unlock()
 
 	if producer == nil {

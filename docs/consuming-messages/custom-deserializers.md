@@ -13,10 +13,10 @@ func (CSVDeserializer) Deserialize(ctx context.Context, message *kafka.ConsumerM
 }
 ```
 
-To set the deserializer you want to use, use the `UsingDeserializer` method:
+To set the deserializer you want to use, use the `WithDeserializer` method:
 
 ```go
-consumer := kafka.NewConsumer("reports").UsingDeserializer(CSVDeserializer{})
+consumer := kafka.NewConsumer("reports").WithDeserializer(CSVDeserializer{})
 ```
 
 The package ships `kafka.JSONDeserializer`, used by default, which decodes JSON objects into a `map[string]any`, and `kafka.RawDeserializer`, which gives handlers the payload as a string. To change the deserializer of every consumer of a connection, see [replacing the default serializer](/advanced-usage/replacing-default-serializer).

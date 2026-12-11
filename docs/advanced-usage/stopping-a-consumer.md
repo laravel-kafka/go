@@ -9,7 +9,7 @@ You can do it by calling the `StopConsuming()` method of the `*kafka.Consumer` t
 
 ```go
 consumer, err := kafka.NewConsumer("topic").
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		if someCondition {
 			consumer.StopConsuming()
 		}

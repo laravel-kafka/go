@@ -12,7 +12,7 @@ Without a dead letter queue, the consumer stops when a message fails, and **the 
 ```go
 consumer, err := kafka.NewConsumer("orders").
 	WithGroupID("orders-group").
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 if err != nil {
 	return err
@@ -27,7 +27,7 @@ if errors.As(err, &stopped) {
 }
 ```
 
-The consumer process is expected to exit, and to be restarted by a process monitor such as Supervisor or systemd. `kafka:consume` exits with status 1 in that case. Keep in mind that:
+The consumer process is expected to exit, and to be restarted by a process monitor such as Supervisor or systemd. `kafka:consume` prints the error and exits with status 1 in that case. The failed message was already reported, so the command does not report it again. Keep in mind that:
 
 - Messages are delivered at least once. A message can be processed again after a restart, so handlers should be idempotent.
 - A message that always fails stops the consumer every time it is consumed, blocking its partition until the cause is fixed. Use a dead letter queue to move such messages out of the way.
@@ -46,7 +46,7 @@ consumer, err := kafka.NewConsumer("orders").
 	WithGroupID("orders-group").
 	RetryFailedMessages(3, time.Second).
 	WithDLQ().
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
@@ -77,7 +77,7 @@ consumer, err := kafka.NewConsumer("orders").
 
 		return errors.As(err, &timeout) && timeout.Timeout()
 	}, time.Second).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
@@ -88,7 +88,7 @@ To wait longer before each retry, pass several backoffs. Each retry waits for th
 ```go
 consumer, err := kafka.NewConsumer("orders").
 	RetryFailedMessages(5, time.Second, 5*time.Second, 10*time.Second).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
@@ -98,6 +98,8 @@ The consumer waits during the backoff, so no other message is consumed while a m
 
 When a dead letter queue is configured with `WithDLQ` or `WithDLQTopic`, failed messages are published to the dead letter queue topic before their offsets are committed, and the consumer moves on to the next message instead of stopping. See [configuring a dead letter queue](/consuming-messages/configuring-consumer-options) for details.
 
+[Consumer definitions](/consuming-messages/class-structure) set the dead letter queue topic in the `DLQ` field of their options, like `DLQ: "orders-dlq"`, or call `builder.WithDLQ()` from their `Configure` method to name it after the first topic.
+
 ## Skipping failed messages
 
 If losing a failed message is acceptable, use the `SkipFailedMessages` method. The consumer then commits the offset of the failed message and moves on to the next one, so **the failed message is not consumed again**:
@@ -106,7 +108,7 @@ If losing a failed message is acceptable, use the `SkipFailedMessages` method. T
 consumer, err := kafka.NewConsumer("page-views").
 	WithGroupID("analytics").
 	SkipFailedMessages().
-	UsingHandler(PageViewHandler{}).
+	WithHandler(PageViewHandler{}).
 	Build(ctx)
 ```
 
@@ -142,11 +144,21 @@ consumer, err := kafka.NewConsumer("orders").
 	SkipFailedMessagesWhen(func(err error) bool {
 		return errors.Is(err, orders.ErrInvalidOrder)
 	}).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
 When the function returns `false`, the consumer stops, as it would without `SkipFailedMessagesWhen`. The function receives the error returned while processing the message, not an error returned by the failure callback, and it is not called when the message is sent to a dead letter queue.
+
+[Consumer types](/consuming-messages/class-structure) decide it with a `ShouldSkipFailedMessage` method, which receives the error the same way. Without the method, failed messages are not skipped:
+
+```go
+func (StoreOrder) ShouldSkipFailedMessage(err error) bool {
+	return errors.Is(err, orders.ErrInvalidOrder)
+}
+```
+
+Return `true` to skip every failed message, like calling `SkipFailedMessages`. The method is asked once per failed message, after its retries are used, with the error of the last attempt.
 
 ## Being notified of failed messages
 
@@ -169,7 +181,7 @@ consumer, err := kafka.NewConsumer("orders").
 		// ...
 		return nil
 	}).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 

@@ -23,7 +23,7 @@ import (
 //			Group:   "orders",
 //			Tries:   3,
 //			Backoff: []time.Duration{time.Second, 5 * time.Second},
-//			DLQ:     true,
+//			DLQ:     "orders-dlq",
 //		}
 //	}
 //
@@ -37,9 +37,10 @@ import (
 //	}
 //
 // A definition may also have a Failed method, notified when a message is
-// handled as failed, and a Configure method, which receives the consumer
-// builder for everything ConsumerOptions doesn't cover. See [Failer] and
-// [Configurer].
+// handled as failed, a ShouldSkipFailedMessage method, deciding which failed
+// messages are skipped when there is no dead letter queue, and a Configure
+// method, which receives the consumer builder for everything ConsumerOptions
+// doesn't cover. See [Failer], [Skipper] and [Configurer].
 type Definition interface {
 	Handler
 	ConsumerOptions() ConsumerOptions
@@ -67,14 +68,11 @@ type ConsumerOptions struct {
 	// queued job: each retry uses the next entry, and the last one repeats
 	// for the remaining retries. An empty slice retries right away.
 	Backoff []time.Duration
-	// DLQ sends failed messages to a dead letter queue named after the first
-	// topic followed by "-dlq".
-	DLQ bool
-	// DLQTopic sends failed messages to the given dead letter queue.
-	DLQTopic string
-	// SkipFailedMessages skips failed messages when there is no dead letter
-	// queue, instead of stopping the consumer.
-	SkipFailedMessages bool
+	// DLQ is the topic failed messages are sent to, once their tries are
+	// used. Empty means no dead letter queue, and a topic made of spaces
+	// makes Build fail. To name it after the first topic followed by "-dlq",
+	// call WithDLQ on the builder from a Configure method instead.
+	DLQ string
 	// Middleware are the middleware the messages go through.
 	Middleware []Middleware
 }
@@ -86,6 +84,15 @@ type ConsumerOptions struct {
 // method.
 type Failer interface {
 	Failed(ctx context.Context, message *ConsumerMessage, err error) error
+}
+
+// Skipper is implemented by definitions that skip some failed messages when
+// there is no dead letter queue, instead of stopping the consumer. It is
+// asked once per failed message, after its retries are used, with the error
+// of the last attempt, and isn't asked when the message is sent to a dead
+// letter queue. Return true to skip every failed message.
+type Skipper interface {
+	ShouldSkipFailedMessage(err error) bool
 }
 
 // Configurer is implemented by definitions that change their consumer
@@ -105,7 +112,7 @@ func ConsumerFor(definition Definition) *ConsumerBuilder {
 	builder := Use(options.Connection).
 		Consumer(options.Topics...).
 		WithName(definitionName(definition)).
-		UsingHandler(definition).
+		WithHandler(definition).
 		RetryFailedMessages(max(options.Tries, 1)-1, options.Backoff...).
 		WithMiddleware(options.Middleware...)
 	if options.Tries < 0 {
@@ -116,14 +123,11 @@ func ConsumerFor(definition Definition) *ConsumerBuilder {
 	if options.Group != "" {
 		builder.WithGroupID(options.Group)
 	}
-	switch {
-	case options.DLQTopic != "":
-		builder.WithDLQTopic(options.DLQTopic)
-	case options.DLQ:
-		builder.WithDLQ()
+	if options.DLQ != "" {
+		builder.WithDLQTopic(options.DLQ)
 	}
-	if options.SkipFailedMessages {
-		builder.SkipFailedMessages()
+	if skipper, ok := definition.(Skipper); ok {
+		builder.SkipFailedMessagesWhen(skipper.ShouldSkipFailedMessage)
 	}
 	if failer, ok := definition.(Failer); ok {
 		builder.OnMessageFailed(failer.Failed)

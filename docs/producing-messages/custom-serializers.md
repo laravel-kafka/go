@@ -29,11 +29,11 @@ func (XMLSerializer) Serialize(_ context.Context, message *kafka.Message) ([]byt
 }
 ```
 
-Then tell the producer to use it with the `UsingSerializer` method:
+Then tell the producer to use it with the `WithSerializer` method:
 
 ```go
 err := kafka.Publish("topic").
-	UsingSerializer(serializers.XMLSerializer{}).
+	WithSerializer(serializers.XMLSerializer{}).
 	WithBody(invoice).
 	Send(ctx)
 ```

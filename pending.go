@@ -62,9 +62,9 @@ func (p *PendingMessage) WithMessage(message *Message) *PendingMessage {
 	return p
 }
 
-// UsingSerializer serializes this message with the given serializer instead
+// WithSerializer serializes this message with the given serializer instead
 // of the connection's.
-func (p *PendingMessage) UsingSerializer(serializer Serializer) *PendingMessage {
+func (p *PendingMessage) WithSerializer(serializer Serializer) *PendingMessage {
 	p.serializer = serializer
 
 	return p
@@ -107,7 +107,17 @@ func (p *PendingMessage) Send(ctx context.Context) error {
 		return errors.New("kafka: the message can't be published without a topic: pass one to Publish, or call OnTopic")
 	}
 
-	if state := From(ctx).fake.Load(); state != nil {
+	k := From(ctx)
+	if state := k.fake.Load(); state != nil {
+		conn, err := k.connection(p.connection.name)
+		if err != nil {
+			return err
+		}
+		// Like a real producer, a producer with a transactional.id only
+		// publishes messages inside a transaction.
+		if conn.config.Transactional() && conn.fakeTransactions.Load() == 0 {
+			return &TransactionRequiredError{Connection: conn.name}
+		}
 		state.Record(message)
 
 		return nil

@@ -11,7 +11,7 @@ You can do it by adding a call to the `StopWhenEmpty` method when creating your 
 consumer, err := kafka.NewConsumer("topic").
 	WithGroupID("group").
 	StopWhenEmpty().
-	UsingHandler(Handler{}).
+	WithHandler(Handler{}).
 	Build(ctx)
 if err != nil {
 	return err

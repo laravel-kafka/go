@@ -75,7 +75,7 @@ When building a consumer yourself, use the `WithMiddleware` method, which takes 
 ```go
 consumer, err := kafka.NewConsumer("orders").
 	WithMiddleware(LogMessages, RequireHeader("tenant")).
-	UsingHandler(handler).
+	WithHandler(handler).
 	Build(ctx)
 ```
 

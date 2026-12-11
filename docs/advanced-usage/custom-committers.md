@@ -68,15 +68,15 @@ func rebalancing(err error) bool {
 }
 ```
 
-To use it, pass the function that creates it from the confluent-kafka-go consumer to the `UsingCommitter` method of the consumer builder:
+To use it, pass the function that creates it from the confluent-kafka-go consumer to the `CreateCommitterUsing` method of the consumer builder:
 
 ```go
 consumer, err := kafka.NewConsumer("orders").
-	WithManualCommit().
-	UsingCommitter(func(client *ckafka.Consumer) kafka.Committer {
+	WithAutoCommit(false).
+	CreateCommitterUsing(func(client *ckafka.Consumer) kafka.Committer {
 		return RetryingCommitter{client: client}
 	}).
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		// ...
 
 		return consumer.CommitMessage(ctx, message)

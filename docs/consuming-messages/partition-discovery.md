@@ -12,7 +12,7 @@ While consuming, you can retrieve the current partition assignment from the cons
 ```go
 consumer, err := kafka.NewConsumer("my-topic").
 	WithGroupID("my-group").
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		for _, partition := range consumer.AssignedPartitions() {
 			slog.DebugContext(ctx, "Assigned partition.", "topic", partition.Topic, "partition", partition.Partition)
 		}
@@ -43,7 +43,7 @@ consumer := kafka.NewConsumer("my-topic").
 			slog.InfoContext(ctx, "Partition assigned.", "topic", partition.Topic, "partition", partition.Partition)
 		}
 	}).
-	WithHandler(handle)
+	WithHandlerFunc(handle)
 ```
 
 This callback is particularly useful for:
@@ -57,13 +57,13 @@ To run code when partitions are taken away from your consumer, use the `OnPartit
 ```go
 consumer := kafka.NewConsumer("my-topic").
 	WithGroupID("my-group").
-	WithManualCommit().
+	WithAutoCommit(false).
 	OnPartitionsRevoked(func(ctx context.Context, partitions []kafka.TopicPartition, consumer *kafka.Consumer) {
 		if err := consumer.Commit(ctx); err != nil {
 			laravel.Report(ctx, err)
 		}
 	}).
-	WithHandler(handle)
+	WithHandlerFunc(handle)
 ```
 
 Every assignment and revocation also dispatches the `PartitionsAssigned` and `PartitionsRevoked` [events](/advanced-usage/events).
@@ -92,7 +92,7 @@ consumer := kafka.NewConsumer("my-topic").
 
 		return partitions, nil
 	}).
-	WithHandler(handle)
+	WithHandlerFunc(handle)
 ```
 
 ## Practical Examples
@@ -117,7 +117,7 @@ consumer := kafka.NewConsumer("user-events").
 
 		return partitions, nil
 	}).
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		// Handle the message...
 
 		// Store the current offset
@@ -141,7 +141,7 @@ consumer := kafka.NewConsumer("orders").
 			slog.InfoContext(ctx, "Initialized the processor of a region.", "partition", partition.Partition)
 		}
 	}).
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		return regions.Process(ctx, message, message.Partition)
 	})
 ```
@@ -157,7 +157,7 @@ consumer := kafka.NewConsumer("my-topic").
 		kafka.Partition("my-topic", 0).At(100),             // Start from offset 100
 		kafka.Partition("my-topic", 1).At(kafka.OffsetEnd), // Start from the end
 	).
-	WithHandler(handle)
+	WithHandlerFunc(handle)
 ```
 
 ## Important Notes

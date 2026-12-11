@@ -70,7 +70,7 @@ func TestConsumersPassEachMessageToTheirHandler(t *testing.T) {
 	client := cluster.app(nil)
 	handler := &recorder{}
 
-	consumer, err := kafka.NewConsumer("orders").WithGroupID("orders").UsingHandler(handler).StopAfterMessages(1).Build(client.Context())
+	consumer, err := kafka.NewConsumer("orders").WithGroupID("orders").WithHandler(handler).StopAfterMessages(1).Build(client.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestTheMessageLimitIsCountedAgainOnEachCallToConsume(t *testing.T) {
 	client := cluster.app(nil)
 	handler := &recorder{}
 
-	consumer, err := kafka.NewConsumer("orders").WithGroupID("orders").UsingHandler(handler).StopAfterMessages(1).Build(client.Context())
+	consumer, err := kafka.NewConsumer("orders").WithGroupID("orders").WithHandler(handler).StopAfterMessages(1).Build(client.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,9 +128,9 @@ func TestHandledMessagesAreCommitted(t *testing.T) {
 	client := cluster.app(nil)
 
 	first := &recorder{}
-	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").UsingHandler(first).StopAfterMessages(1))
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").WithHandler(first).StopAfterMessages(1))
 	second := &recorder{}
-	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").UsingHandler(second).StopWhenEmpty())
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").WithHandler(second).StopWhenEmpty())
 
 	if got := slices.Concat(first.bodies(), second.bodies()); !slices.Equal(got, []any{float64(1), float64(2)}) {
 		t.Errorf("handled %v, want each message once", got)
@@ -145,7 +145,7 @@ func TestConsumersStopWhenEmpty(t *testing.T) {
 	events := eventtest.New(client, eventtest.Only(kafka.ConsumerStopped{}))
 	handler := &recorder{}
 
-	consume(t, client.Context(), kafka.NewConsumer("orders").UsingHandler(handler).StopWhenEmpty())
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithHandler(handler).StopWhenEmpty())
 
 	if got := handler.bodies(); len(got) != 3 {
 		t.Errorf("handled %v, want the three messages", got)
@@ -161,7 +161,7 @@ func TestFailedMessagesAreRetried(t *testing.T) {
 	events := eventtest.New(client, eventtest.Only(kafka.RetryingMessage{}, kafka.MessageConsumed{}))
 	handler := &recorder{failures: []error{errors.New("first"), errors.New("second")}}
 
-	consume(t, client.Context(), kafka.NewConsumer("orders").UsingHandler(handler).RetryFailedMessages(2, time.Millisecond).StopAfterMessages(1))
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithHandler(handler).RetryFailedMessages(2, time.Millisecond).StopAfterMessages(1))
 
 	var attempts []int
 	for _, message := range handler.messages {
@@ -183,7 +183,7 @@ func TestRetriesStopWhenTheErrorDoesntMatch(t *testing.T) {
 	handler := &recorder{failures: []error{permanent}}
 
 	consumer, err := kafka.NewConsumer("orders").
-		UsingHandler(handler).
+		WithHandler(handler).
 		RetryFailedMessagesWhen(3, func(err error) bool { return !errors.Is(err, permanent) }).
 		StopAfterMessages(1).
 		Build(client.Context())
@@ -208,7 +208,7 @@ func TestAFailedMessageStopsTheConsumerWithoutCommittingIt(t *testing.T) {
 
 	consumer, err := kafka.NewConsumer("orders").
 		WithGroupID("orders").
-		UsingHandler(&recorder{failures: []error{failure}}).
+		WithHandler(&recorder{failures: []error{failure}}).
 		OnMessageFailed(func(_ context.Context, _ *kafka.ConsumerMessage, err error) error {
 			failed = append(failed, err)
 
@@ -232,7 +232,7 @@ func TestAFailedMessageStopsTheConsumerWithoutCommittingIt(t *testing.T) {
 	client.AssertReported(failure)
 
 	again := &recorder{}
-	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").UsingHandler(again).StopAfterMessages(1))
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").WithHandler(again).StopAfterMessages(1))
 	if got := again.bodies(); !slices.Equal(got, []any{float64(1)}) {
 		t.Errorf("the next consumer handled %v, want the failed message again", got)
 	}
@@ -246,7 +246,7 @@ func TestFailedMessagesCanBeSkipped(t *testing.T) {
 	events := eventtest.New(client, eventtest.Only(kafka.MessageSkipped{}))
 	handler := &recorder{failures: []error{errors.New("invalid")}}
 
-	consume(t, client.Context(), kafka.NewConsumer("orders").UsingHandler(handler).SkipFailedMessages().StopAfterMessages(2))
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithHandler(handler).SkipFailedMessages().StopAfterMessages(2))
 
 	if got := handler.bodies(); !slices.Equal(got, []any{float64(1), float64(2)}) {
 		t.Errorf("handled %v", got)
@@ -275,7 +275,7 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 	events := eventtest.New(client, eventtest.Only(kafka.MessageSentToDLQ{}))
 	handler := &recorder{failures: []error{fmt.Errorf("storing the order: %w", missingCustomer{})}}
 
-	consume(t, client.Context(), kafka.NewConsumer("orders").UsingHandler(handler).WithDLQ().StopAfterMessages(2))
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithHandler(handler).WithDLQ().StopAfterMessages(2))
 
 	if got := handler.bodies(); len(got) != 2 {
 		t.Errorf("handled %v, want the consumer to carry on after the failed message", got)
@@ -290,6 +290,25 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 		t.Errorf("got headers %v", dead.Headers)
 	}
 	events.AssertDispatched(func(e kafka.MessageSentToDLQ) bool { return e.Topic == "orders-dlq" && e.Key == "1" })
+}
+
+func TestTheDeadLetterQueueOfATransactionalConnectionNeedsNoTransaction(t *testing.T) {
+	t.Parallel()
+	cluster := newCluster(t, "orders", "orders-dlq")
+	cluster.produce("orders", values("1")...)
+	client := cluster.app(func(cfg *kafka.Config) {
+		conn := cfg.Connections["default"]
+		conn.Options = map[string]any{"transactional.id": "orders"}
+		conn.Producer.Options["transactional.id"] = "orders"
+		cfg.Connections["default"] = conn
+	})
+	handler := &recorder{failures: []error{errors.New("the order is invalid")}}
+
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithHandler(handler).WithDLQ().StopAfterMessages(1))
+
+	if dead := cluster.read("orders-dlq", 1)[0]; string(dead.Value) != "1" {
+		t.Errorf("got %+v", dead)
+	}
 }
 
 func TestHeadersChangedByMiddlewareStayWithTheirAttempt(t *testing.T) {
@@ -311,7 +330,7 @@ func TestHeadersChangedByMiddlewareStayWithTheirAttempt(t *testing.T) {
 
 			return next(ctx, message)
 		}).
-		UsingHandler(handler).
+		WithHandler(handler).
 		RetryFailedMessages(1).
 		WithDLQ().
 		StopAfterMessages(1))
@@ -332,7 +351,7 @@ func TestMessagesThatCantBeDeserializedFailWithoutReachingTheHandler(t *testing.
 	client := cluster.app(nil)
 	handler := &recorder{}
 
-	consumer, err := kafka.NewConsumer("orders").UsingHandler(handler).Build(client.Context())
+	consumer, err := kafka.NewConsumer("orders").WithHandler(handler).Build(client.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +369,7 @@ func TestPanicsFailTheMessage(t *testing.T) {
 	client := cluster.app(nil)
 
 	consumer, err := kafka.NewConsumer("orders").
-		WithHandler(func(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error { panic("boom") }).
+		WithHandlerFunc(func(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error { panic("boom") }).
 		Build(client.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -384,7 +403,7 @@ func TestMiddlewareRunInOrderAfterTheSharedOnes(t *testing.T) {
 
 	consume(t, client.Context(), kafka.NewConsumer("orders").
 		WithMiddleware(trace("first"), trace("second")).
-		WithHandler(func(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error {
+		WithHandlerFunc(func(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error {
 			calls = append(calls, "handler")
 
 			return nil
@@ -404,14 +423,14 @@ func TestMessagesCanBeCommittedManually(t *testing.T) {
 
 	consume(t, client.Context(), kafka.NewConsumer("orders").
 		WithGroupID("orders").
-		WithManualCommit().
-		WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+		WithAutoCommit(false).
+		WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 			return consumer.CommitMessage(ctx, message)
 		}).
 		StopAfterMessages(1))
 
 	next := &recorder{}
-	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").UsingHandler(next).StopAfterMessages(1))
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").WithHandler(next).StopAfterMessages(1))
 	if got := next.bodies(); !slices.Equal(got, []any{float64(2)}) {
 		t.Errorf("handled %v, want the message after the committed one", got)
 	}
@@ -426,7 +445,7 @@ func TestAssignedPartitionsAreReadFromTheirOffset(t *testing.T) {
 
 	consume(t, client.Context(), kafka.NewConsumer().
 		AssignPartitions(kafka.Partition("orders", 0).At(1)).
-		UsingHandler(handler).
+		WithHandler(handler).
 		StopWhenEmpty())
 
 	if got := handler.bodies(); !slices.Equal(got, []any{float64(2), float64(3)}) {
@@ -485,7 +504,7 @@ func TestConsumersCanBeStoppedFromTheirHandler(t *testing.T) {
 	stopped := false
 
 	consume(t, client.Context(), kafka.NewConsumer("orders").
-		WithHandler(func(_ context.Context, _ *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+		WithHandlerFunc(func(_ context.Context, _ *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 			handled++
 			consumer.StopConsuming()
 
@@ -509,6 +528,8 @@ func TestInvalidConsumersFailToBuild(t *testing.T) {
 	}{
 		"no topics":              {kafka.NewConsumer(), "has no topics"},
 		"dlq without name":       {kafka.NewConsumer().AssignPartitions().WithDLQ(), "dead letter queue"},
+		"empty dlq topic":        {kafka.NewConsumer("orders").WithDLQTopic(""), `WithDLQTopic(""): the dead letter queue topic can't be blank: call WithDLQ to name it after the first topic`},
+		"blank dlq topic":        {kafka.NewConsumer("orders").WithDLQTopic("  "), `WithDLQTopic("  ")`},
 		"negative retries":       {kafka.NewConsumer("orders").RetryFailedMessages(-1), "can be negative"},
 		"no message limit":       {kafka.NewConsumer("orders").StopAfterMessages(0), "StopAfterMessages(0): the consumer can only stop after at least 1 message"},
 		"negative message limit": {kafka.NewConsumer("orders").StopAfterMessages(-1), "StopAfterMessages(-1)"},
@@ -582,7 +603,7 @@ func TestAPanicInARebalanceCallbackIsReported(t *testing.T) {
 
 	consume(t, client.Context(), kafka.NewConsumer("orders").
 		OnPartitionsAssigned(func(context.Context, []kafka.TopicPartition, *kafka.Consumer) { panic("boom") }).
-		UsingHandler(handler).
+		WithHandler(handler).
 		StopAfterMessages(1))
 
 	if len(handler.messages) != 1 {
