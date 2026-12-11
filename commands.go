@@ -2,6 +2,7 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"strconv"
@@ -100,6 +101,12 @@ func (cmd *consumeCommand) Run(ctx context.Context, c *console.Console) error {
 
 	c.Infof("Consuming `%s` with `%s`. Press Ctrl+C to stop.", strings.Join(consumer.Topics(), "`, `"), consumer.Name())
 	if err := consumer.Consume(ctx); err != nil {
+		// The consumer reported the message that stopped it, so the command
+		// only prints the error and fails, without reporting it again.
+		if _, stopped := errors.AsType[*StoppedOnFailureError](err); stopped {
+			return &console.ExitError{Code: 1, Err: err}
+		}
+
 		return err
 	}
 

@@ -1,6 +1,7 @@
 package kafka
 
 import (
+	"context"
 	"maps"
 	"testing"
 	"time"
@@ -59,6 +60,64 @@ func TestOptionValuesAreFormattedForLibrdkafka(t *testing.T) {
 	for value, want := range tests {
 		if got := optionString(value); got != want {
 			t.Errorf("optionString(%v) = %q, want %q", value, got, want)
+		}
+	}
+}
+
+func TestConnectionsWithATransactionalIDAreTransactional(t *testing.T) {
+	tests := map[string]struct {
+		options, producer map[string]any
+		want              bool
+	}{
+		"no id":                   {nil, nil, false},
+		"producer option":         {nil, map[string]any{"transactional.id": "payments"}, true},
+		"connection option":       {map[string]any{"transactional.id": "payments"}, nil, true},
+		"nil id":                  {nil, map[string]any{"transactional.id": nil}, false},
+		"empty id":                {nil, map[string]any{"transactional.id": ""}, false},
+		"empty producer override": {map[string]any{"transactional.id": "payments"}, map[string]any{"transactional.id": ""}, false},
+	}
+
+	for name, test := range tests {
+		conn := NewConnectionConfig("kafka:9092")
+		conn.Options = test.options
+		conn.Producer.Options = test.producer
+
+		if got := conn.Transactional(); got != test.want {
+			t.Errorf("%s: Transactional() = %v, want %v", name, got, test.want)
+		}
+		if _, ok := conn.producerOptions()["transactional.id"]; ok != test.want {
+			t.Errorf("%s: the producer options have a transactional.id: %v, want %v", name, ok, test.want)
+		}
+	}
+}
+
+func TestTransactionCallsWaitForTheTransactionTimeout(t *testing.T) {
+	tests := map[string]struct {
+		timeout, deadline, want time.Duration
+	}{
+		"default":          {0, 0, 30 * time.Second},
+		"configured":       {45 * time.Second, 0, 45 * time.Second},
+		"earlier deadline": {45 * time.Second, 5 * time.Second, 5 * time.Second},
+		"later deadline":   {45 * time.Second, time.Minute, 45 * time.Second},
+	}
+
+	for name, test := range tests {
+		conn := NewConnectionConfig("kafka:9092")
+		conn.Producer.TransactionTimeout = test.timeout
+		p := &Producer{config: &conn}
+		ctx := context.Background()
+		if test.deadline > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, test.deadline)
+			defer cancel()
+		}
+
+		ctx, cancel := p.transactionContext(ctx)
+		deadline, ok := ctx.Deadline()
+		cancel()
+
+		if remaining := time.Until(deadline); !ok || remaining > test.want || remaining < test.want-time.Second {
+			t.Errorf("%s: the call waits for %s, want %s", name, remaining, test.want)
 		}
 	}
 }

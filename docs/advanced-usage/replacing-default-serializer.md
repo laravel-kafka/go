@@ -25,4 +25,4 @@ analytics.Consumer.Deserializer = avroDeserializer
 cfg.Connections["analytics"] = analytics
 ```
 
-The serializer and deserializer are values, so build them with their dependencies, such as a schema registry client, before giving them to the connection. A single message can still use another serializer with [`UsingSerializer`](/producing-messages/custom-serializers), and a single consumer another deserializer with [`UsingDeserializer`](/consuming-messages/custom-deserializers).
+The serializer and deserializer are values, so build them with their dependencies, such as a schema registry client, before giving them to the connection. A single message can still use another serializer with [`WithSerializer`](/producing-messages/custom-serializers), and a single consumer another deserializer with [`WithDeserializer`](/consuming-messages/custom-deserializers).

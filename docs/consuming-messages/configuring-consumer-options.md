@@ -9,7 +9,7 @@ The consumer builder, returned by `kafka.NewConsumer()`, offers the following co
 
 In kafka, a Dead Letter Queue (or DLQ), is a simple kafka topic in the kafka cluster which acts as the destination for messages that were not able to make it to the desired destination due to some error.
 
-To create a `dlq` in this package, you can use the `WithDLQ` method. The dead letter queue is named after the first topic you are consuming, adding the `-dlq` suffix to the topic name. To choose its name, use the `WithDLQTopic` method instead.
+To create a `dlq` in this package, you can use the `WithDLQ` method. The dead letter queue is named after the first topic you are consuming, adding the `-dlq` suffix to the topic name. To choose its name, use the `WithDLQTopic` method instead. A blank topic, empty or made only of spaces, makes `Build` return an error.
 
 Failed messages are published to the dead letter queue with the producer options of the consumer connection, and the consumer waits until Kafka acknowledges them. If the dead letter queue can't be reached, the consumer stops without committing the offset of the message, so it is not lost.
 
@@ -68,7 +68,7 @@ Using it inside a consumer handler:
 consumer, err := kafka.NewConsumer().
 	Subscribe("orders").
 	WithDLQ(). // DLQ topic will default to "orders-dlq"
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		body := message.Body.(map[string]any)
 
 		// Simulate failure
@@ -112,7 +112,7 @@ With auto commit, the offset of each message is stored after your handler proces
 
 ```go
 consumer := kafka.NewConsumer("orders").
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		// Process your message. Its offset is stored once the handler returns.
 		return nil
 	})
@@ -126,8 +126,8 @@ With manual commit, the handler decides when offsets are committed, by calling t
 
 ```go
 consumer := kafka.NewConsumer("orders").
-	WithManualCommit().
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithAutoCommit(false).
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		if err := processMessage(ctx, message); err != nil {
 			return err
 		}

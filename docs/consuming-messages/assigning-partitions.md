@@ -41,7 +41,7 @@ consumer := kafka.NewConsumer("your-topic-name").
 			slog.InfoContext(ctx, "Partition assigned.", "partition", partition.Partition)
 		}
 	}).
-	WithHandler(handle)
+	WithHandlerFunc(handle)
 ```
 
 For more advanced partition discovery and dynamic offset assignment, see the [Partition Discovery documentation](/consuming-messages/partition-discovery).

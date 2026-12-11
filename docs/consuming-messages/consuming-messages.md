@@ -7,7 +7,7 @@ After configuring the consumer, call the `Build` method to create it, and then t
 
 ```go
 consumer, err := kafka.NewConsumer("topic").
-	UsingHandler(Handler{}).
+	WithHandler(Handler{}).
 	Build(ctx)
 if err != nil {
 	return err

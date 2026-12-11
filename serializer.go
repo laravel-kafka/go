@@ -8,14 +8,14 @@ import (
 
 // Serializer turns the body of a message into the bytes published to Kafka.
 // Set it on a connection with [ProducerConfig.Serializer], or on a single
-// message with [PendingMessage.UsingSerializer].
+// message with [PendingMessage.WithSerializer].
 type Serializer interface {
 	Serialize(ctx context.Context, message *Message) ([]byte, error)
 }
 
 // Deserializer turns the bytes read from Kafka into the body of a consumed
 // message. Set it on a connection with [ConsumerConfig.Deserializer], or on a
-// consumer with [ConsumerBuilder.UsingDeserializer]. A message that can't be
+// consumer with [ConsumerBuilder.WithDeserializer]. A message that can't be
 // deserialized fails without reaching the handler.
 type Deserializer interface {
 	Deserialize(ctx context.Context, message *ConsumerMessage) (any, error)

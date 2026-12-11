@@ -12,7 +12,7 @@ To subscribe to topics using regex, you can simply pass the regex you want to us
 ```go
 consumer := kafka.NewConsumer().
 	Subscribe("^myPfx_.*").
-	WithHandler(handle)
+	WithHandlerFunc(handle)
 ```
 
 This pattern will match any topics that start with `myPfx_`.

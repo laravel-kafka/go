@@ -23,13 +23,19 @@ Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` become
 | `Kafka::flush()` | `kafka.Flush(ctx)` |
 | `Kafka::connection('analytics')` | `kafka.Use("analytics")` |
 | `Kafka::connection()->producer()` | `kafka.Use("").Producer(ctx)` |
+| `Kafka::transaction($callback)` | `kafka.Transaction(ctx, callback)` |
+| `Kafka::transaction($callback, attempts: 5)` | `kafka.TransactionWithAttempts(ctx, 5, callback)` |
 | `Kafka::connection('payments')->transaction($callback, attempts: 5)` | `kafka.Use("payments").TransactionWithAttempts(ctx, 5, callback)` |
-| `Kafka::connection()->lag('orders', ['orders'])` | `kafka.Use("").Lag(ctx, "orders", "orders")` |
+| `Kafka::lag('orders', ['orders'])` | `kafka.Lag(ctx, "orders", "orders")` |
+| `Kafka::connection('analytics')->lag('orders', ['orders'])` | `kafka.Use("analytics").Lag(ctx, "orders", "orders")` |
 | `Kafka::consumer(['orders'])` | `kafka.NewConsumer("orders")` |
 | `Kafka::connection('analytics')->consumer(['page-views'])` | `kafka.Use("analytics").Consumer("page-views")` |
 | `Kafka::consumerFor(OrdersConsumer::class)` | `kafka.ConsumerFor(consumers.Orders{})` |
 | `Kafka::consumerMiddleware(...)` | `Config.ConsumerMiddleware` |
 | `Kafka::configureConsumersUsing(...)` | `Config.ConfigureConsumers` |
+| `->withHandler(fn ($message, $consumer) => ...)` | `.WithHandlerFunc(func(ctx, message, consumer) error { ... })` |
+| `->withHandler(new OrderHandler)` | `.WithHandler(OrderHandler{})`, with a type implementing `kafka.Handler` |
+| `->withCommitterFactory($factory)` | `.CreateCommitterUsing(func(client *ckafka.Consumer) kafka.Committer { ... })` |
 | `->build()->consume()` | `.Build(ctx)`, then `consumer.Consume(ctx)` |
 | `new Message(...)` | `kafka.NewMessage()` and its `With` methods |
 | `php artisan kafka:consume OrdersConsumer` | `laravel kafka:consume orders` |
@@ -48,6 +54,7 @@ There is no `config/kafka.php` file. The package reads the same environment vari
 | `connections` | `Config.Connections`, a map of `kafka.ConnectionConfig`, with `kafka.NewConnectionConfig(brokers)` for the defaults |
 | `connections.*.brokers`, `security_protocol`, `sasl`, `options` | `Brokers`, `SecurityProtocol`, `SASL`, `Options` |
 | `connections.*.producer.flush_timeout_ms`, `flush_retries`, `flush_retry_sleep_ms` | `Producer.FlushTimeout`, `Producer.FlushRetries`, `Producer.FlushRetrySleep`, as durations |
+| `connections.*.producer.transaction_timeout_ms` | `Producer.TransactionTimeout`, a duration, 30 seconds unless set |
 | `connections.*.producer.serializer`, `options` | `Producer.Serializer`, an instance, and `Producer.Options` |
 | `connections.*.consumer.group_id`, `auto_commit`, `timeout_ms` | `Consumer.GroupID`, `Consumer.AutoCommit`, `Consumer.Timeout` |
 | `connections.*.consumer.deserializer`, `options` | `Consumer.Deserializer`, an instance, and `Consumer.Options` |
@@ -64,6 +71,10 @@ The callbacks registered with `onDeliveryReport()`, `onError()`, `onLog()` and `
 
 Message keys and header values are strings. Bodies are any value the serializer accepts, as JSON by default, and a nil body is published as an empty payload, a tombstone, where PHP publishes `[]`.
 
+After a fatal error, like being fenced off by a newer transactional producer, the connection replaces its producer, as v3 does, and the producer's `HasFatalError()` matches `hasFatalError()`. Where v3 throws a `TransactionFatalErrorException`, `Transaction` returns the error librdkafka reported, as it does for every other transaction error, and the producer's `HasFatalError()` then returns true. A nested transaction returns `kafka.ErrNestedTransaction` instead of throwing a `LogicException`. Publishing through a connection with a `transactional.id` outside of `Transaction` returns a `*kafka.TransactionRequiredError` where v3 throws a `TransactionRequired` exception, with faked connections as well, and `ConnectionConfig.Transactional()` matches `isTransactional()`.
+
+Initializing, committing and aborting transactions wait for up to `Producer.TransactionTimeout`, 30 seconds by default, like `producer.transaction_timeout_ms` in v3. The producer has no `beginTransaction()`, `commitTransaction()` or `abortTransaction()` methods with a `$timeoutInMilliseconds` argument: give the context passed to `Transaction` a deadline instead, which bounds every call when it is earlier. Where v3 throws a `TransactionShouldBeRetriedException` after a commit timed out on every attempt, `Transaction` returns the retriable timeout, and the connection replaces its producer in that case, as v3 does.
+
 `PendingMessage::getMessage()` becomes `Message()`. To know the id of a message before publishing it, build it with `kafka.NewMessage()` and give it to `WithMessage`.
 
 ## Consumer classes become definitions
@@ -72,9 +83,10 @@ A PHP consumer class extends `KafkaConsumer`. Here, a consumer is a type with a 
 
 | `KafkaConsumer` method | Go |
 | --- | --- |
-| `topics()`, `connection()`, `group()`, `retries()`, `backoff()`, `skipFailedMessages()`, `middleware()`, `name()` | The `Topics`, `Connection`, `Group`, `Retries`, `Backoff`, `SkipFailedMessages`, `Middleware` and `Name` fields of `ConsumerOptions` |
-| `dlq()` returning `true`, or a topic | `DLQ: true`, or `DLQTopic: "orders-dlq"` |
+| `topics()`, `connection()`, `group()`, `tries()`, `backoff()`, `middleware()`, `name()` | The `Topics`, `Connection`, `Group`, `Tries`, `Backoff`, `Middleware` and `Name` fields of `ConsumerOptions`. `Tries` counts every attempt, including the first one, like `tries()`, and `Backoff` holds `time.Duration` values rather than seconds |
+| `dlq()` | The `DLQ` field, such as `DLQ: "orders-dlq"`. To name the dead letter queue after the first topic, call `builder.WithDLQ()` from a `Configure` method |
 | `failed()` | A `Failed(ctx, message, err) error` method, whose error is reported, as for a queued job |
+| `shouldSkipFailedMessage($exception)` | A `ShouldSkipFailedMessage(err error) bool` method |
 | `configure()` | A `Configure(builder *kafka.ConsumerBuilder)` method |
 
 Handlers return an error instead of throwing, and receive the context first:
@@ -101,7 +113,7 @@ Failed messages are reported through the application's error handler, which logs
 
 ## Committing offsets
 
-`commit()` becomes `Commit(ctx)`, `CommitMessage(ctx, message)` and `CommitOffsets(ctx, offsets)`. There is no `commitAsync()`, because confluent-kafka-go only commits synchronously. A custom committer implements `kafka.Committer`, and `UsingCommitter` takes the function that creates it from the librdkafka consumer.
+`commit()` becomes `Commit(ctx)`, `CommitMessage(ctx, message)` and `CommitOffsets(ctx, offsets)`. There is no `commitAsync()`, because confluent-kafka-go only commits synchronously. A custom committer implements `kafka.Committer`, and `CreateCommitterUsing` takes the function that creates it from the librdkafka consumer.
 
 ## Testing
 
@@ -112,6 +124,10 @@ published.AssertPublishedOn("orders", kafkatest.Like(expected), func(m *kafka.Me
 	return m.Partition() == kafka.PartitionAny
 })
 ```
+
+## Events
+
+The events keep the names of the PHP package, in the `kafka` package instead of `Junges\Kafka\Events`, so `PublishingFailed` and `ConsumingMessage` are `kafka.PublishingFailed` and `kafka.ConsumingMessage`. `MessageSentToDlq` becomes `kafka.MessageSentToDLQ`, like `WithDLQ`, and the `$throwable` property of the events becomes their `Err` field. They are dispatched through the application's event dispatcher, see [events](/advanced-usage/events).
 
 ## Not ported
 

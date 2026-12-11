@@ -540,7 +540,7 @@ func (c *Consumer) execute(ctx context.Context, record *ckafka.Message) error {
 func (c *Consumer) handle(ctx context.Context, message *ConsumerMessage, record *ckafka.Message) error {
 	started := time.Now()
 	c.outcome, c.failure = "", nil
-	dispatch(ctx, StartedConsumingMessage{Message: message, Consumer: c})
+	dispatch(ctx, ConsumingMessage{Message: message, Consumer: c})
 
 	var err error
 	if record != nil || (message.Body == nil && len(message.Payload) > 0) {

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
@@ -17,6 +18,13 @@ import (
 // Producer publishes messages to a Kafka cluster. Each connection has a single
 // producer, created on first use and shared by every message published
 // through the connection. Get it with [Connection.Producer].
+//
+// After a fatal error, such as being fenced off by a newer producer with the
+// same transactional.id, librdkafka can't use the producer anymore. The
+// connection then closes it and creates a new one the next time it needs a
+// producer, so get the producer from the connection again instead of keeping
+// it. The same happens when a transaction commit or abort timed out on every
+// attempt, as librdkafka then rejects any other transaction on the producer.
 type Producer struct {
 	connection string
 	config     *ConnectionConfig
@@ -31,6 +39,24 @@ type Producer struct {
 	// transactions runs the transactions of the producer one at a time.
 	transactions      sync.Mutex
 	transactionsReady bool
+	// transactional tells whether the producer has a transactional.id, so it
+	// only publishes messages inside transactions, and inTransaction whether
+	// a transaction runs and is not being committed or aborted yet.
+	transactional bool
+	inTransaction atomic.Bool
+
+	// fatal tells whether the producer hit a fatal error, and stuck whether a
+	// commit or an abort timed out on every attempt, which librdkafka keeps
+	// running, rejecting any other transaction until it ends. The connection
+	// replaces such a producer.
+	fatal atomic.Bool
+	stuck atomic.Bool
+	// usage keeps the client open while it is used, and closed tells whether
+	// it was closed after a fatal error or a stuck transaction.
+	usage  sync.RWMutex
+	closed bool
+	// done is closed once the goroutines reading the client's channels end.
+	done chan struct{}
 }
 
 // CouldNotPublishError is returned when a flush gives up with messages still
@@ -80,29 +106,100 @@ func newProducer(ctx context.Context, name string, cfg *ConnectionConfig, idKey 
 		serializer = JSONSerializer{}
 	}
 	p := &Producer{
-		connection: name,
-		config:     cfg,
-		idKey:      idKey,
-		client:     client,
-		serializer: serializer,
-		ctx:        context.WithoutCancel(ctx),
+		connection:    name,
+		config:        cfg,
+		idKey:         idKey,
+		client:        client,
+		serializer:    serializer,
+		transactional: cfg.Transactional(),
+		ctx:           context.WithoutCancel(ctx),
+		done:          make(chan struct{}),
 	}
-	go p.handleEvents()
+	var handlers sync.WaitGroup
+	handlers.Go(p.handleEvents)
 	if cfg.OnLog != nil {
-		go handleLogs(p.ctx, client.Logs(), cfg.OnLog)
+		handlers.Go(func() { handleLogs(p.ctx, client.Logs(), cfg.OnLog) })
 	}
+	go func() {
+		handlers.Wait()
+		close(p.done)
+	}()
 
 	return p, nil
 }
 
 // Client returns the confluent-kafka-go producer, for what this package
-// doesn't cover.
+// doesn't cover. It is closed once the connection replaces the producer after
+// a fatal error or a stuck transaction.
 func (p *Producer) Client() *ckafka.Producer {
 	return p.client
 }
 
+// HasFatalError tells whether the producer hit a fatal error, after which
+// librdkafka can't use it anymore.
+func (p *Producer) HasFatalError() bool {
+	if p.fatal.Load() {
+		return true
+	}
+
+	p.usage.RLock()
+	defer p.usage.RUnlock()
+	if !p.closed && p.client.GetFatalError() != nil {
+		p.fatal.Store(true)
+	}
+
+	return p.fatal.Load()
+}
+
+// replaceable tells whether the connection must replace the producer, after a
+// fatal error, or after a commit or an abort that timed out on every attempt.
+func (p *Producer) replaceable() bool {
+	return p.stuck.Load() || p.HasFatalError()
+}
+
+// observe records err when it is a fatal error of librdkafka, and returns it.
+func (p *Producer) observe(err error) error {
+	var kafkaErr ckafka.Error
+	if errors.As(err, &kafkaErr) && (kafkaErr.IsFatal() || kafkaErr.Code() == ckafka.ErrFatal) {
+		p.fatal.Store(true)
+	}
+
+	return err
+}
+
+// errClosed is returned by a producer used after the connection closed it.
+func (p *Producer) errClosed() error {
+	return fmt.Errorf("kafka: the producer of the %q connection was closed after a fatal error or a transaction that timed out: get the producer from the connection again", p.connection)
+}
+
+// close closes the producer once its running transaction, if any, ends. The
+// messages it still has are purged, as librdkafka can't deliver them after a
+// fatal error, and the next producer takes over a transaction stuck in a
+// commit or an abort, and their delivery reports handled as failures before the
+// client is closed, which ends the goroutines reading its channels.
+func (p *Producer) close() {
+	p.transactions.Lock()
+	p.usage.Lock()
+	if !p.closed {
+		p.closed = true
+		_ = p.client.Purge(ckafka.PurgeQueue | ckafka.PurgeInFlight)
+		timeout := p.config.Producer.FlushTimeout
+		if timeout <= 0 {
+			timeout = time.Second
+		}
+		p.client.Flush(int(timeout.Milliseconds()))
+		p.client.Close()
+	}
+	p.usage.Unlock()
+	p.transactions.Unlock()
+
+	<-p.done
+}
+
 // Produce serializes message, with serializer or the connection's serializer
-// when nil, and queues it to be delivered in the background.
+// when nil, and queues it to be delivered in the background. On a connection
+// with a transactional.id, it returns a [*TransactionRequiredError] outside of
+// a transaction.
 func (p *Producer) Produce(ctx context.Context, message *Message, serializer Serializer) error {
 	return p.produce(ctx, message, serializer, nil)
 }
@@ -119,13 +216,17 @@ func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer
 	case event := <-delivery:
 		report, _ := event.(*ckafka.Message)
 
-		return p.report(report)
+		return p.report(report, true)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
 func (p *Producer) produce(ctx context.Context, message *Message, serializer Serializer, delivery chan ckafka.Event) error {
+	if p.transactional && !p.inTransaction.Load() {
+		return &TransactionRequiredError{Connection: p.connection}
+	}
+
 	// An id set in the message id header, such as one that already identifies
 	// the operation in the application, is the message's id.
 	if id, ok := message.Header(p.idKey); ok && id != message.ID() {
@@ -152,26 +253,36 @@ func (p *Producer) produce(ctx context.Context, message *Message, serializer Ser
 		record.Key = []byte(message.Key())
 	}
 
-	// librdkafka refuses messages while its queue is full, so wait for some
-	// of them to be delivered, as the PHP package blocks.
+	if err := p.enqueue(ctx, record, delivery); err != nil {
+		return fmt.Errorf("kafka: publishing the message to %s: %w", topic, p.observe(err))
+	}
+
+	dispatch(ctx, MessagePublished{Message: message, Connection: p.connection})
+
+	return nil
+}
+
+// enqueue queues record on the client. librdkafka refuses messages while its
+// queue is full, so it waits for some of them to be delivered, as the PHP
+// package blocks.
+func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
+	p.usage.RLock()
+	defer p.usage.RUnlock()
+	if p.closed {
+		return p.errClosed()
+	}
+
 	for {
-		err = p.client.Produce(record, delivery)
+		err := p.client.Produce(record, delivery)
 		var kafkaErr ckafka.Error
 		if !errors.As(err, &kafkaErr) || kafkaErr.Code() != ckafka.ErrQueueFull {
-			break
+			return err
 		}
 		p.client.Flush(100)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	if err != nil {
-		return fmt.Errorf("kafka: publishing the message to %s: %w", topic, err)
-	}
-
-	dispatch(ctx, MessagePublished{Message: message, Connection: p.connection})
-
-	return nil
 }
 
 // headers returns the headers of message, with its id, in a stable order.
@@ -191,10 +302,13 @@ func (p *Producer) headers(message *Message) []ckafka.Header {
 
 // Flush waits until every queued message is delivered, waiting up to the
 // connection's flush timeout and trying again up to its flush retries. When
-// messages are still undelivered, it dispatches [CouldNotPublishMessage] and
+// messages are still undelivered, it dispatches [PublishingFailed] and
 // returns a [*CouldNotPublishError].
 func (p *Producer) Flush(ctx context.Context) error {
-	if p.client.Len() == 0 {
+	p.usage.RLock()
+	defer p.usage.RUnlock()
+	// Closing the producer handles the delivery reports of its messages.
+	if p.closed || p.client.Len() == 0 {
 		return nil
 	}
 
@@ -210,7 +324,7 @@ func (p *Producer) Flush(ctx context.Context) error {
 		}
 		if attempt >= retries {
 			err := &CouldNotPublishError{Connection: p.connection, Undelivered: undelivered}
-			dispatch(ctx, CouldNotPublishMessage{Err: err, Connection: p.connection})
+			dispatch(ctx, PublishingFailed{Err: err, Connection: p.connection})
 
 			return err
 		}
@@ -226,8 +340,9 @@ func (p *Producer) handleEvents() {
 	for event := range p.client.Events() {
 		switch e := event.(type) {
 		case *ckafka.Message:
-			_ = p.report(e)
+			_ = p.report(e, false)
 		case ckafka.Error:
+			_ = p.observe(e)
 			reportError(p.ctx, p.config.OnError, KafkaErrorOccurred{Err: e, Connection: p.connection})
 		case *ckafka.Stats:
 			reportStatistics(p.ctx, p.config.OnStatistics, StatisticsReported{Connection: p.connection}, e.String())
@@ -236,8 +351,9 @@ func (p *Producer) handleEvents() {
 }
 
 // report handles the delivery report of a message, and returns why it could
-// not be delivered.
-func (p *Producer) report(message *ckafka.Message) error {
+// not be delivered. A failure is logged unless it is returned to the code
+// that published the message, as ProduceSync does, so it is reported once.
+func (p *Producer) report(message *ckafka.Message, returned bool) error {
 	if message == nil {
 		return errors.New("kafka: the producer was closed before the message was delivered")
 	}
@@ -268,7 +384,7 @@ func (p *Producer) report(message *ckafka.Message) error {
 		return nil
 	}
 
-	if code := errorCode(report.Err); code != ckafka.ErrPurgeQueue && code != ckafka.ErrPurgeInflight {
+	if code := errorCode(report.Err); !returned && code != ckafka.ErrPurgeQueue && code != ckafka.ErrPurgeInflight {
 		slog.ErrorContext(p.ctx, "Kafka could not deliver a message.", "topic", report.Topic, "message_id", report.MessageID, "connection", p.connection, "error", report.Err)
 	}
 	dispatch(p.ctx, MessageDeliveryFailed{

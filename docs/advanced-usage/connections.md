@@ -39,7 +39,7 @@ The `kafka.Publish`, `kafka.PublishSync` and `kafka.NewConsumer` functions use t
 err := kafka.Use("analytics").Publish("page-views").WithBody(view).Send(ctx)
 
 consumer, err := kafka.Use("analytics").Consumer("page-views").
-	UsingHandler(PageViewHandler{}).
+	WithHandler(PageViewHandler{}).
 	Build(ctx)
 ```
 
@@ -58,6 +58,7 @@ consumer, err := kafka.Use("analytics").Consumer("page-views").
 | `Producer.FlushTimeout` | How long to wait for queued messages to be delivered when flushing the producer. |
 | `Producer.FlushRetries` | How many times to try flushing before giving up. |
 | `Producer.FlushRetrySleep` | How long to wait between flush attempts. |
+| `Producer.TransactionTimeout` | How long to wait for Kafka when initializing, committing or aborting a transaction. Defaults to 30 seconds. |
 | `Consumer.GroupID` | The default consumer group id. |
 | `Consumer.AutoCommit` | Whether consumers commit offsets automatically after handling each message. |
 | `Consumer.Timeout` | How long the consumer waits for a message before polling again. |

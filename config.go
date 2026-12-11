@@ -97,6 +97,14 @@ type ProducerConfig struct {
 	// FlushRetrySleep is how long to wait between flush attempts. It is
 	// 100 milliseconds unless set.
 	FlushRetrySleep time.Duration
+	// TransactionTimeout is how long to wait for Kafka when initializing,
+	// committing or aborting a transaction, on a connection with a
+	// transactional.id. These calls wait for the transaction coordinator of
+	// the cluster, and a commit also for its messages to be delivered, so
+	// allow for the latency of your cluster. Each call waits up to this long,
+	// or until the deadline of the context given to the transaction when it
+	// is earlier. It is 30 seconds unless set, and zero means the default.
+	TransactionTimeout time.Duration
 	// Serializer turns the body of each message into bytes. It is a
 	// [JSONSerializer] unless set.
 	Serializer Serializer
@@ -104,6 +112,19 @@ type ProducerConfig struct {
 	// KAFKA_COMPRESSION_TYPE sets compression.codec for the default
 	// connection, and it is "snappy" unless set.
 	Options map[string]any
+}
+
+// defaultTransactionTimeout is how long a transaction call waits for Kafka
+// when the connection doesn't set its own timeout.
+const defaultTransactionTimeout = 30 * time.Second
+
+// transactionTimeout returns how long a transaction call waits for Kafka.
+func (c *ProducerConfig) transactionTimeout() time.Duration {
+	if c.TransactionTimeout <= 0 {
+		return defaultTransactionTimeout
+	}
+
+	return c.TransactionTimeout
 }
 
 // ConsumerConfig configures the consumers of a connection.
@@ -155,9 +176,10 @@ func configFromEnv(env *config.Env, appName string) Config {
 				SASL:             sasl,
 				Options:          map[string]any{},
 				Producer: ProducerConfig{
-					FlushTimeout:    time.Second,
-					FlushRetries:    10,
-					FlushRetrySleep: 100 * time.Millisecond,
+					FlushTimeout:       time.Second,
+					FlushRetries:       10,
+					FlushRetrySleep:    100 * time.Millisecond,
+					TransactionTimeout: defaultTransactionTimeout,
 					Options: map[string]any{
 						"compression.codec": env.String("KAFKA_COMPRESSION_TYPE", "snappy"),
 					},
@@ -188,10 +210,11 @@ func NewConnectionConfig(brokers string) ConnectionConfig {
 		Brokers: brokers,
 		Options: map[string]any{},
 		Producer: ProducerConfig{
-			FlushTimeout:    time.Second,
-			FlushRetries:    10,
-			FlushRetrySleep: 100 * time.Millisecond,
-			Options:         map[string]any{},
+			FlushTimeout:       time.Second,
+			FlushRetries:       10,
+			FlushRetrySleep:    100 * time.Millisecond,
+			TransactionTimeout: defaultTransactionTimeout,
+			Options:            map[string]any{},
 		},
 		Consumer: ConsumerConfig{
 			AutoCommit: true,
@@ -212,6 +235,9 @@ func (cfg *Config) validate() error {
 		conn := cfg.Connections[name]
 		if strings.TrimSpace(conn.Brokers) == "" {
 			errs = append(errs, fmt.Errorf("the Kafka connection %q has no brokers: set its Brokers, or KAFKA_BROKERS for the default connection", name))
+		}
+		if conn.Producer.TransactionTimeout < 0 {
+			errs = append(errs, fmt.Errorf("the transaction timeout of the Kafka connection %q is negative (%s): set Producer.TransactionTimeout to a positive duration, or leave it zero for the default of %s", name, conn.Producer.TransactionTimeout, defaultTransactionTimeout))
 		}
 	}
 	if cfg.MessageIDKey == "" {
@@ -298,12 +324,27 @@ func (c *ConnectionConfig) saslOptions() map[string]any {
 	}
 }
 
+// Transactional tells whether the connection's producer has a
+// transactional.id, in the connection's options or its producer options, so
+// it only publishes messages inside transactions. A nil or empty
+// transactional.id, such as one read from an environment variable that is not
+// set, leaves the connection without transactions.
+func (c *ConnectionConfig) Transactional() bool {
+	value, ok := mergeOptions(c.Options, c.Producer.Options)["transactional.id"]
+
+	return ok && value != nil && optionString(value) != ""
+}
+
 // producerOptions returns the librdkafka options of the connection's
 // producer.
 func (c *ConnectionConfig) producerOptions() map[string]any {
 	options := mergeOptions(c.clientOptions(), c.Options, c.Producer.Options, c.saslOptions())
 	for _, name := range consumerOnlyOptions {
 		delete(options, name)
+	}
+	if !c.Transactional() {
+		// librdkafka would make the producer transactional with an empty id.
+		delete(options, "transactional.id")
 	}
 
 	return options

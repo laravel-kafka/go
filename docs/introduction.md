@@ -35,7 +35,7 @@ func (StoreOrder) ConsumerOptions() kafka.ConsumerOptions {
 	return kafka.ConsumerOptions{
 		Topics: []string{"orders"},
 		Group:  "orders",
-		DLQ:    true,
+		DLQ:    "orders-dlq",
 	}
 }
 
