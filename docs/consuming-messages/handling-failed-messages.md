@@ -27,7 +27,7 @@ if errors.As(err, &stopped) {
 }
 ```
 
-The consumer process is expected to exit, and to be restarted by a process monitor such as Supervisor or systemd. `kafka:consume` exits with status 1 in that case. Keep in mind that:
+The consumer process is expected to exit, and to be restarted by a process monitor such as Supervisor or systemd. `kafka:consume` prints the error and exits with status 1 in that case. The failed message was already reported, so the command does not report it again. Keep in mind that:
 
 - Messages are delivered at least once. A message can be processed again after a restart, so handlers should be idempotent.
 - A message that always fails stops the consumer every time it is consumed, blocking its partition until the cause is fixed. Use a dead letter queue to move such messages out of the way.

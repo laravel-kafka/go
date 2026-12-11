@@ -170,6 +170,50 @@ func TestTheFailedMethodIsNotifiedOfFailedMessages(t *testing.T) {
 	}
 }
 
+// RejectOrder is a consumer definition without a dead letter queue, failing
+// every order.
+type RejectOrder struct{}
+
+func (RejectOrder) ConsumerOptions() kafka.ConsumerOptions {
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, Group: "orders"}
+}
+
+func (RejectOrder) Handle(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error {
+	return errors.New("the order is invalid")
+}
+
+func TestTheConsumeCommandFailsOnceWhenAMessageStopsTheConsumer(t *testing.T) {
+	t.Parallel()
+	cluster := newCluster(t, "orders")
+	cluster.produce("orders", values(`{"id":1}`)...)
+	var mu sync.Mutex
+	var reported []error
+	client := cluster.app(func(cfg *kafka.Config) {
+		cfg.Consumers = []kafka.Definition{RejectOrder{}}
+	}, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		options.Errors.Report = func(_ context.Context, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			reported = append(reported, err)
+		}
+	}))
+
+	result := client.Command("kafka:consume reject-order").
+		AssertExitCode(1).
+		AssertErrorOutputContains("orders [0] 0 failed").
+		AssertErrorOutputContains("the consumer stopped on the message at offset 0 of orders [0], which failed: the order is invalid")
+
+	var stopped *kafka.StoppedOnFailureError
+	if !errors.As(result.Err, &stopped) {
+		t.Errorf("got %v, want a StoppedOnFailureError", result.Err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reported) != 1 || !strings.Contains(reported[0].Error(), "the order is invalid") {
+		t.Errorf("reported %v, want the failed message once", reported)
+	}
+}
+
 func TestTheConsumeCommandFailsForUnknownConsumers(t *testing.T) {
 	t.Parallel()
 	client := newApp(t, nil)

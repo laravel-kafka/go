@@ -119,7 +119,7 @@ func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer
 	case event := <-delivery:
 		report, _ := event.(*ckafka.Message)
 
-		return p.report(report)
+		return p.report(report, true)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -226,7 +226,7 @@ func (p *Producer) handleEvents() {
 	for event := range p.client.Events() {
 		switch e := event.(type) {
 		case *ckafka.Message:
-			_ = p.report(e)
+			_ = p.report(e, false)
 		case ckafka.Error:
 			reportError(p.ctx, p.config.OnError, KafkaErrorOccurred{Err: e, Connection: p.connection})
 		case *ckafka.Stats:
@@ -236,8 +236,9 @@ func (p *Producer) handleEvents() {
 }
 
 // report handles the delivery report of a message, and returns why it could
-// not be delivered.
-func (p *Producer) report(message *ckafka.Message) error {
+// not be delivered. A failure is logged unless it is returned to the code
+// that published the message, as ProduceSync does, so it is reported once.
+func (p *Producer) report(message *ckafka.Message, returned bool) error {
 	if message == nil {
 		return errors.New("kafka: the producer was closed before the message was delivered")
 	}
@@ -268,7 +269,7 @@ func (p *Producer) report(message *ckafka.Message) error {
 		return nil
 	}
 
-	if code := errorCode(report.Err); code != ckafka.ErrPurgeQueue && code != ckafka.ErrPurgeInflight {
+	if code := errorCode(report.Err); !returned && code != ckafka.ErrPurgeQueue && code != ckafka.ErrPurgeInflight {
 		slog.ErrorContext(p.ctx, "Kafka could not deliver a message.", "topic", report.Topic, "message_id", report.MessageID, "connection", p.connection, "error", report.Err)
 	}
 	dispatch(p.ctx, MessageDeliveryFailed{

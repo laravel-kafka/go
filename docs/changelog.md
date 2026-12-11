@@ -19,6 +19,8 @@ The builder methods follow one naming convention, like the PHP package: `With` m
 
 The event names follow the PHP package too. `CouldNotPublishMessage` was renamed to `PublishingFailed`, so it no longer shares its name with the `CouldNotPublishError` error, and `StartedConsumingMessage` was renamed to `ConsumingMessage`, pairing with `MessageConsumed` as `PublishingMessage` pairs with `MessagePublished`.
 
+Failures are reported once. A message `kafka.PublishSync` could not deliver is no longer logged, since `Send` returns its error. When a failed message stops the consumer, `kafka:consume` prints the error and exits with status 1 without reporting it a second time, as the consumer already reported the failed message.
+
 ## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.

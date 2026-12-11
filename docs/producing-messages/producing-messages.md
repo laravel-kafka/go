@@ -28,7 +28,7 @@ Laravel for Go applications are long running processes, so messages are not flus
 
 When a flush still has undelivered messages after its retries, it returns a `*kafka.CouldNotPublishError`, and the `kafka.PublishingFailed` event is dispatched. A flush made by the tick reports the error through your application's error handler, since there is nothing left to return it to.
 
-A successful flush means every queued message was handled, not that every message was delivered. A message can still fail on its own, for instance when its topic does not exist or it is not acknowledged within the `message.timeout.ms` producer option. Each of those is logged, and the `kafka.MessageDeliveryFailed` event is dispatched, with the topic, partition, key, payload, error and id of the message:
+A successful flush means every queued message was handled, not that every message was delivered. A message can still fail on its own, for instance when its topic does not exist or it is not acknowledged within the `message.timeout.ms` producer option. Each of those is logged, unless `kafka.PublishSync` returned it, and the `kafka.MessageDeliveryFailed` event is dispatched, with the topic, partition, key, payload, error and id of the message:
 
 ```go
 package listeners
@@ -58,6 +58,8 @@ err := kafka.PublishSync("topic-name").
 	WithBody(map[string]any{"order_id": 1}).
 	Send(ctx)
 ```
+
+The error is yours to handle: unlike the messages queued with `kafka.Publish`, a message `kafka.PublishSync` could not deliver is not logged. The `kafka.MessageDeliveryFailed` event is still dispatched.
 
 ### Publishing using another connection
 
