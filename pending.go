@@ -62,9 +62,9 @@ func (p *PendingMessage) WithMessage(message *Message) *PendingMessage {
 	return p
 }
 
-// UsingSerializer serializes this message with the given serializer instead
+// WithSerializer serializes this message with the given serializer instead
 // of the connection's.
-func (p *PendingMessage) UsingSerializer(serializer Serializer) *PendingMessage {
+func (p *PendingMessage) WithSerializer(serializer Serializer) *PendingMessage {
 	p.serializer = serializer
 
 	return p

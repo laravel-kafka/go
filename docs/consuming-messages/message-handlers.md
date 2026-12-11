@@ -3,11 +3,11 @@ title: Message handlers
 weight: 5
 ---
 
-Now that you have created your kafka consumer, you must create a handler for the messages it receives. A handler receives the application's context, the consumed message and the consumer, and returns an error. It can be a function, given to the `WithHandler` method, or a type implementing the `kafka.Handler` interface, given to the `UsingHandler` method:
+Now that you have created your kafka consumer, you must create a handler for the messages it receives. A handler receives the application's context, the consumed message and the consumer, and returns an error. It can be a function, given to the `WithHandlerFunc` method, or a type implementing the `kafka.Handler` interface, given to the `WithHandler` method:
 
 ```go
 consumer := kafka.NewConsumer("orders").
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		// Handle your message here
 
 		return nil
@@ -70,11 +70,11 @@ func (h ProcessOrder) Handle(ctx context.Context, message *kafka.ConsumerMessage
 }
 ```
 
-Then pass it to the consumer builder with the `UsingHandler` method:
+Then pass it to the consumer builder with the `WithHandler` method:
 
 ```go
 consumer, err := kafka.NewConsumer("orders").
-	UsingHandler(ProcessOrder{Orders: services.From(ctx).Orders}).
+	WithHandler(ProcessOrder{Orders: services.From(ctx).Orders}).
 	Build(ctx)
 if err != nil {
 	return err
@@ -93,8 +93,8 @@ The consumer passed to handlers can commit offsets itself, which is useful in [m
 
 ```go
 consumer := kafka.NewConsumer("orders").
-	WithManualCommit().
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithAutoCommit(false).
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		if err := processOrder(ctx, message.Body); err != nil {
 			return err
 		}

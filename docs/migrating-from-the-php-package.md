@@ -30,6 +30,9 @@ Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` become
 | `Kafka::consumerFor(OrdersConsumer::class)` | `kafka.ConsumerFor(consumers.Orders{})` |
 | `Kafka::consumerMiddleware(...)` | `Config.ConsumerMiddleware` |
 | `Kafka::configureConsumersUsing(...)` | `Config.ConfigureConsumers` |
+| `->withHandler(fn ($message, $consumer) => ...)` | `.WithHandlerFunc(func(ctx, message, consumer) error { ... })` |
+| `->withHandler(new OrderHandler)` | `.WithHandler(OrderHandler{})`, with a type implementing `kafka.Handler` |
+| `->withCommitterFactory($factory)` | `.CreateCommitterUsing(func(client *ckafka.Consumer) kafka.Committer { ... })` |
 | `->build()->consume()` | `.Build(ctx)`, then `consumer.Consume(ctx)` |
 | `new Message(...)` | `kafka.NewMessage()` and its `With` methods |
 | `php artisan kafka:consume OrdersConsumer` | `laravel kafka:consume orders` |
@@ -102,7 +105,7 @@ Failed messages are reported through the application's error handler, which logs
 
 ## Committing offsets
 
-`commit()` becomes `Commit(ctx)`, `CommitMessage(ctx, message)` and `CommitOffsets(ctx, offsets)`. There is no `commitAsync()`, because confluent-kafka-go only commits synchronously. A custom committer implements `kafka.Committer`, and `UsingCommitter` takes the function that creates it from the librdkafka consumer.
+`commit()` becomes `Commit(ctx)`, `CommitMessage(ctx, message)` and `CommitOffsets(ctx, offsets)`. There is no `commitAsync()`, because confluent-kafka-go only commits synchronously. A custom committer implements `kafka.Committer`, and `CreateCommitterUsing` takes the function that creates it from the librdkafka consumer.
 
 ## Testing
 

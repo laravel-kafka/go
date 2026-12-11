@@ -112,7 +112,7 @@ func ConsumerFor(definition Definition) *ConsumerBuilder {
 	builder := Use(options.Connection).
 		Consumer(options.Topics...).
 		WithName(definitionName(definition)).
-		UsingHandler(definition).
+		WithHandler(definition).
 		RetryFailedMessages(max(options.Tries, 1)-1, options.Backoff...).
 		WithMiddleware(options.Middleware...)
 	if options.Tries < 0 {

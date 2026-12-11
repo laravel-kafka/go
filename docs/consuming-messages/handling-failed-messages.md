@@ -12,7 +12,7 @@ Without a dead letter queue, the consumer stops when a message fails, and **the 
 ```go
 consumer, err := kafka.NewConsumer("orders").
 	WithGroupID("orders-group").
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 if err != nil {
 	return err
@@ -46,7 +46,7 @@ consumer, err := kafka.NewConsumer("orders").
 	WithGroupID("orders-group").
 	RetryFailedMessages(3, time.Second).
 	WithDLQ().
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
@@ -77,7 +77,7 @@ consumer, err := kafka.NewConsumer("orders").
 
 		return errors.As(err, &timeout) && timeout.Timeout()
 	}, time.Second).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
@@ -88,7 +88,7 @@ To wait longer before each retry, pass several backoffs. Each retry waits for th
 ```go
 consumer, err := kafka.NewConsumer("orders").
 	RetryFailedMessages(5, time.Second, 5*time.Second, 10*time.Second).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
@@ -108,7 +108,7 @@ If losing a failed message is acceptable, use the `SkipFailedMessages` method. T
 consumer, err := kafka.NewConsumer("page-views").
 	WithGroupID("analytics").
 	SkipFailedMessages().
-	UsingHandler(PageViewHandler{}).
+	WithHandler(PageViewHandler{}).
 	Build(ctx)
 ```
 
@@ -144,7 +144,7 @@ consumer, err := kafka.NewConsumer("orders").
 	SkipFailedMessagesWhen(func(err error) bool {
 		return errors.Is(err, orders.ErrInvalidOrder)
 	}).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 
@@ -181,7 +181,7 @@ consumer, err := kafka.NewConsumer("orders").
 		// ...
 		return nil
 	}).
-	UsingHandler(OrderHandler{}).
+	WithHandler(OrderHandler{}).
 	Build(ctx)
 ```
 

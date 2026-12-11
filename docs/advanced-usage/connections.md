@@ -39,7 +39,7 @@ The `kafka.Publish`, `kafka.PublishSync` and `kafka.NewConsumer` functions use t
 err := kafka.Use("analytics").Publish("page-views").WithBody(view).Send(ctx)
 
 consumer, err := kafka.Use("analytics").Consumer("page-views").
-	UsingHandler(PageViewHandler{}).
+	WithHandler(PageViewHandler{}).
 	Build(ctx)
 ```
 

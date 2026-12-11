@@ -95,7 +95,7 @@ Two consumers with the same name stop the application from starting. When buildi
 ```go
 consumer := kafka.NewConsumer("orders").
 	WithName("orders").
-	UsingHandler(OrderHandler{})
+	WithHandler(OrderHandler{})
 ```
 
 The consumer passed to handlers, callbacks and events exposes its name, along with its connection, group and topics, through the `Name`, `ConnectionName`, `GroupID` and `Topics` methods.
@@ -126,7 +126,7 @@ For any option not covered by `ConsumerOptions`, add a `Configure` method. It re
 func (StoreOrder) Configure(builder *kafka.ConsumerBuilder) {
 	builder.
 		WithOption("max.poll.interval.ms", 600000).
-		UsingDeserializer(kafka.RawDeserializer{})
+		WithDeserializer(kafka.RawDeserializer{})
 }
 ```
 

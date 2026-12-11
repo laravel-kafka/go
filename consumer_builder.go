@@ -13,8 +13,8 @@ import (
 )
 
 // Handler handles the messages a consumer reads. Pass a function to
-// [ConsumerBuilder.WithHandler], or a type implementing Handler to
-// [ConsumerBuilder.UsingHandler].
+// [ConsumerBuilder.WithHandlerFunc], or a type implementing Handler to
+// [ConsumerBuilder.WithHandler].
 type Handler interface {
 	Handle(ctx context.Context, message *ConsumerMessage, consumer *Consumer) error
 }
@@ -86,7 +86,7 @@ func (p TopicPartition) At(offset int64) TopicPartition {
 }
 
 // Committer commits the offsets of a consumer that commits manually. Replace
-// the default one with [ConsumerBuilder.UsingCommitter].
+// the default one with [ConsumerBuilder.CreateCommitterUsing].
 type Committer interface {
 	// Commit commits the given offsets, or the offsets of the current
 	// assignment when there are none.
@@ -107,7 +107,7 @@ type ConsumerBuilder struct {
 //
 //	consumer, err := kafka.NewConsumer("orders").
 //		WithGroupID("orders").
-//		WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+//		WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 //			return orders.Store(ctx, message.Body)
 //		}).
 //		Build(ctx)
@@ -148,25 +148,26 @@ func (b *ConsumerBuilder) WithGroupID(groupID string) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.groupID = groupID })
 }
 
-// WithHandler sets the function that handles each message.
-func (b *ConsumerBuilder) WithHandler(handler func(ctx context.Context, message *ConsumerMessage, consumer *Consumer) error) *ConsumerBuilder {
-	return b.UsingHandler(HandlerFunc(handler))
+// WithHandlerFunc sets the function that handles each message. It is
+// shorthand for WithHandler(HandlerFunc(handler)).
+func (b *ConsumerBuilder) WithHandlerFunc(handler func(ctx context.Context, message *ConsumerMessage, consumer *Consumer) error) *ConsumerBuilder {
+	return b.WithHandler(HandlerFunc(handler))
 }
 
-// UsingHandler sets the handler of each message.
-func (b *ConsumerBuilder) UsingHandler(handler Handler) *ConsumerBuilder {
+// WithHandler sets the handler of each message.
+func (b *ConsumerBuilder) WithHandler(handler Handler) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.handler = handler })
 }
 
-// UsingDeserializer sets the deserializer of the messages, instead of the
+// WithDeserializer sets the deserializer of the messages, instead of the
 // connection's.
-func (b *ConsumerBuilder) UsingDeserializer(deserializer Deserializer) *ConsumerBuilder {
+func (b *ConsumerBuilder) WithDeserializer(deserializer Deserializer) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.deserializer = deserializer })
 }
 
-// UsingCommitter sets the function that creates the committer of the
-// consumer, used to commit offsets manually.
-func (b *ConsumerBuilder) UsingCommitter(committer func(client *ckafka.Consumer) Committer) *ConsumerBuilder {
+// CreateCommitterUsing registers the function that creates the committer of
+// the consumer, used to commit offsets manually.
+func (b *ConsumerBuilder) CreateCommitterUsing(committer func(client *ckafka.Consumer) Committer) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.committer = committer })
 }
 
@@ -242,15 +243,10 @@ func (b *ConsumerBuilder) WithMiddleware(middleware ...Middleware) *ConsumerBuil
 }
 
 // WithAutoCommit sets whether the offset of each message is committed once
-// it is handled, instead of the connection's setting.
+// it is handled, instead of the connection's setting. Without auto commit,
+// the handler commits offsets with [Consumer.Commit] and its variants.
 func (b *ConsumerBuilder) WithAutoCommit(autoCommit bool) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.autoCommit = autoCommit })
-}
-
-// WithManualCommit turns auto commit off, so the handler commits offsets with
-// [Consumer.Commit] and its variants.
-func (b *ConsumerBuilder) WithManualCommit() *ConsumerBuilder {
-	return b.WithAutoCommit(false)
 }
 
 // WithRebalanceStrategy sets how the consumer group shares partitions.

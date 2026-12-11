@@ -158,7 +158,7 @@ func TestFakedConsumersStopOnFailureWithoutADeadLetterQueue(t *testing.T) {
 	kafkatest.New(t, client).ShouldReceiveMessages(&kafka.ConsumerMessage{Topic: "orders", Body: "not an order"})
 
 	consumer, err := kafka.NewConsumer("orders").
-		WithHandler(func(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error { return errors.New("invalid") }).
+		WithHandlerFunc(func(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error { return errors.New("invalid") }).
 		Build(client.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestFakedConsumersCountTheMessageLimitAgainOnEachCallToConsume(t *testing.T
 
 	var handled []any
 	consumer, err := kafka.NewConsumer("orders").
-		WithHandler(func(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
+		WithHandlerFunc(func(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
 			handled = append(handled, message.Body)
 
 			return nil

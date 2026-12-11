@@ -36,7 +36,7 @@ consumer := kafka.NewConsumer("your-topic-name").
 
 		return partitions, nil
 	}).
-	WithHandler(handle)
+	WithHandlerFunc(handle)
 ```
 
 When the function returns an error, the error is reported and the partitions are assigned with the offsets they had.

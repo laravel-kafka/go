@@ -19,7 +19,7 @@ If your app needs to run some code when the consumer stops consuming messages, u
 
 ```go
 consumer, err := kafka.NewConsumer("topic").
-	UsingHandler(Handler{}).
+	WithHandler(Handler{}).
 	OnStopConsuming(func(ctx context.Context, consumer *kafka.Consumer) {
 		// Do something when the consumer stops consuming messages
 	}).

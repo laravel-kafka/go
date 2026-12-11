@@ -10,7 +10,7 @@ If the consumer process crashes, the messages processed since the last backgroun
 ```go
 consumer, err := kafka.NewConsumer("orders").
 	WithOption("auto.commit.interval.ms", 1000).
-	UsingHandler(handler).
+	WithHandler(handler).
 	Build(ctx)
 ```
 
@@ -22,12 +22,12 @@ With manual commit, the handler decides when offsets are committed. Use it when 
 
 ## Enabling manual commit
 
-Call `WithManualCommit()` when creating your consumer, and commit from your handler through the consumer it receives:
+Call `WithAutoCommit(false)` when creating your consumer, and commit from your handler through the consumer it receives:
 
 ```go
 consumer, err := kafka.NewConsumer("orders").
-	WithManualCommit().
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithAutoCommit(false).
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		if err := processOrder(ctx, message.Body); err != nil {
 			return err
 		}
@@ -76,8 +76,8 @@ Kafka commits offsets per partition, so committing a message also commits every 
 handled := 0
 
 consumer, err := kafka.NewConsumer("page-views").
-	WithManualCommit().
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithAutoCommit(false).
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		if err := recordPageView(ctx, message.Body); err != nil {
 			return err
 		}
@@ -106,10 +106,10 @@ Manual commit works with [dead letter queues](/consuming-messages/configuring-co
 
 ```go
 consumer, err := kafka.NewConsumer("orders").
-	WithManualCommit().
+	WithAutoCommit(false).
 	RetryFailedMessages(3, time.Second).
 	WithDLQTopic("orders-dlq").
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		if err := processOrder(ctx, message.Body); err != nil {
 			return err
 		}

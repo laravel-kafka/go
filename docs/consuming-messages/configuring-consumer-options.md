@@ -68,7 +68,7 @@ Using it inside a consumer handler:
 consumer, err := kafka.NewConsumer().
 	Subscribe("orders").
 	WithDLQ(). // DLQ topic will default to "orders-dlq"
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		body := message.Body.(map[string]any)
 
 		// Simulate failure
@@ -112,7 +112,7 @@ With auto commit, the offset of each message is stored after your handler proces
 
 ```go
 consumer := kafka.NewConsumer("orders").
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		// Process your message. Its offset is stored once the handler returns.
 		return nil
 	})
@@ -126,8 +126,8 @@ With manual commit, the handler decides when offsets are committed, by calling t
 
 ```go
 consumer := kafka.NewConsumer("orders").
-	WithManualCommit().
-	WithHandler(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
+	WithAutoCommit(false).
+	WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {
 		if err := processMessage(ctx, message); err != nil {
 			return err
 		}
