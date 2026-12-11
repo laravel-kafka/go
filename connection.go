@@ -50,8 +50,9 @@ func (c *Connection) Flush(ctx context.Context) error {
 
 // Producer returns the connection's producer, creating it on first use. Every
 // message published through the connection shares it. After a fatal error,
-// the connection closes its producer and creates a new one, so get the
-// producer again instead of keeping it.
+// or a transaction commit or abort that timed out on every attempt, the
+// connection closes its producer and creates a new one, so get the producer
+// again instead of keeping it.
 func (c *Connection) Producer(ctx context.Context) (*Producer, error) {
 	conn, err := From(ctx).connection(c.name)
 	if err != nil {
@@ -144,7 +145,7 @@ func (k *Kafka) flush(ctx context.Context) error {
 }
 
 // producer returns the connection's producer, creating it on first use, and
-// again after a fatal error.
+// again after a fatal error or a transaction that timed out.
 func (c *connection) producer(ctx context.Context) (*Producer, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -163,10 +164,11 @@ func (c *connection) producer(ctx context.Context) (*Producer, error) {
 
 // current returns the connection's producer, if it has one. librdkafka can't
 // use a producer after a fatal error, like being fenced off by a newer
-// transactional producer, so such a producer is closed in the background and
-// forgotten. Its caller must hold c.mu.
+// transactional producer, nor run another transaction on it after a commit or
+// an abort timed out on every attempt, so such a producer is closed in the
+// background and forgotten. Its caller must hold c.mu.
 func (c *connection) current() *Producer {
-	if c.client != nil && c.client.HasFatalError() {
+	if c.client != nil && c.client.replaceable() {
 		go c.client.close()
 		c.client = nil
 	}

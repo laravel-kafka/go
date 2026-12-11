@@ -94,6 +94,14 @@ Kafka reports some transaction errors as temporary. When committing or aborting 
 err := kafka.Use("payments").TransactionWithAttempts(ctx, 5, publishPayment)
 ```
 
+Initializing transactions, which happens before the first one, and committing or aborting a transaction wait for the transaction coordinator of the cluster, and for a commit, for its messages to be delivered. Each of these calls waits for up to 30 seconds by default, or until the deadline of the context given to `Transaction` when it is earlier, and a timeout is retried like the other retriable errors, so a transaction can block for several times that long on an unreachable cluster. Keep this in mind for requests and queued jobs with their own timeouts, and give the context a deadline to bound the whole transaction. You can change how long each call waits with the `TransactionTimeout` field of the producer configuration of the connection:
+
+```go
+payments.Producer.TransactionTimeout = time.Minute
+```
+
+When a commit times out on every attempt, `Transaction` returns the timeout, a retriable `kafka.Error` from confluent-kafka-go, but the commit may still succeed in the background, so running the transaction again could publish its messages twice. librdkafka rejects any other transaction on that producer until the commit ends, so the connection then replaces its producer, and Kafka completes or aborts the pending transaction once the new producer starts its first transaction. The same happens when an abort times out on every attempt.
+
 As the function may run more than once, avoid side effects in it other than publishing messages. Kafka allows a single producer at a time for each `transactional.id`: when a producer starts a transaction, older producers using the same id are fenced off and their transactions fail. Every process publishing transactions, such as each server and each queue worker, must therefore use its own id, which is why the example includes the host name and the process id.
 
 The connection has a single producer, so its transactions run one at a time, and messages published through it by other goroutines while a transaction runs belong to the transaction. Once the function returns, the transaction is being committed or aborted, and the connection stops accepting messages until the next transaction starts.

@@ -51,6 +51,7 @@ There is no `config/kafka.php` file. The package reads the same environment vari
 | `connections` | `Config.Connections`, a map of `kafka.ConnectionConfig`, with `kafka.NewConnectionConfig(brokers)` for the defaults |
 | `connections.*.brokers`, `security_protocol`, `sasl`, `options` | `Brokers`, `SecurityProtocol`, `SASL`, `Options` |
 | `connections.*.producer.flush_timeout_ms`, `flush_retries`, `flush_retry_sleep_ms` | `Producer.FlushTimeout`, `Producer.FlushRetries`, `Producer.FlushRetrySleep`, as durations |
+| `connections.*.producer.transaction_timeout_ms` | `Producer.TransactionTimeout`, a duration, 30 seconds unless set |
 | `connections.*.producer.serializer`, `options` | `Producer.Serializer`, an instance, and `Producer.Options` |
 | `connections.*.consumer.group_id`, `auto_commit`, `timeout_ms` | `Consumer.GroupID`, `Consumer.AutoCommit`, `Consumer.Timeout` |
 | `connections.*.consumer.deserializer`, `options` | `Consumer.Deserializer`, an instance, and `Consumer.Options` |
@@ -68,6 +69,8 @@ The callbacks registered with `onDeliveryReport()`, `onError()`, `onLog()` and `
 Message keys and header values are strings. Bodies are any value the serializer accepts, as JSON by default, and a nil body is published as an empty payload, a tombstone, where PHP publishes `[]`.
 
 After a fatal error, like being fenced off by a newer transactional producer, the connection replaces its producer, as v3 does, and the producer's `HasFatalError()` matches `hasFatalError()`. Where v3 throws a `TransactionFatalErrorException`, `Transaction` returns the error librdkafka reported, as it does for every other transaction error, and the producer's `HasFatalError()` then returns true. A nested transaction returns `kafka.ErrNestedTransaction` instead of throwing a `LogicException`. Publishing through a connection with a `transactional.id` outside of `Transaction` returns a `*kafka.TransactionRequiredError` where v3 throws a `TransactionRequired` exception, with faked connections as well, and `ConnectionConfig.Transactional()` matches `isTransactional()`.
+
+Initializing, committing and aborting transactions wait for up to `Producer.TransactionTimeout`, 30 seconds by default, like `producer.transaction_timeout_ms` in v3. The producer has no `beginTransaction()`, `commitTransaction()` or `abortTransaction()` methods with a `$timeoutInMilliseconds` argument: give the context passed to `Transaction` a deadline instead, which bounds every call when it is earlier. Where v3 throws a `TransactionShouldBeRetriedException` after a commit timed out on every attempt, `Transaction` returns the retriable timeout, and the connection replaces its producer in that case, as v3 does.
 
 `PendingMessage::getMessage()` becomes `Message()`. To know the id of a message before publishing it, build it with `kafka.NewMessage()` and give it to `WithMessage`.
 

@@ -97,6 +97,13 @@ kafka.Config{
 				FlushRetries:    10,
 				FlushRetrySleep: 100 * time.Millisecond,
 
+				// How long to wait for Kafka when initializing, committing or
+				// aborting a transaction, on connections with a
+				// transactional.id. They take longer than publishing a
+				// message, as the transaction coordinator writes to its log,
+				// so allow for the latency of your cluster.
+				TransactionTimeout: 30 * time.Second,
+
 				// Turns the body of each message into bytes. A JSON
 				// serializer when nil.
 				Serializer: nil,

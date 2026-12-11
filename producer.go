@@ -23,7 +23,8 @@ import (
 // same transactional.id, librdkafka can't use the producer anymore. The
 // connection then closes it and creates a new one the next time it needs a
 // producer, so get the producer from the connection again instead of keeping
-// it.
+// it. The same happens when a transaction commit or abort timed out on every
+// attempt, as librdkafka then rejects any other transaction on the producer.
 type Producer struct {
 	connection string
 	config     *ConnectionConfig
@@ -44,10 +45,14 @@ type Producer struct {
 	transactional bool
 	inTransaction atomic.Bool
 
-	// fatal tells whether the producer hit a fatal error.
+	// fatal tells whether the producer hit a fatal error, and stuck whether a
+	// commit or an abort timed out on every attempt, which librdkafka keeps
+	// running, rejecting any other transaction until it ends. The connection
+	// replaces such a producer.
 	fatal atomic.Bool
+	stuck atomic.Bool
 	// usage keeps the client open while it is used, and closed tells whether
-	// it was closed after a fatal error.
+	// it was closed after a fatal error or a stuck transaction.
 	usage  sync.RWMutex
 	closed bool
 	// done is closed once the goroutines reading the client's channels end.
@@ -125,7 +130,7 @@ func newProducer(ctx context.Context, name string, cfg *ConnectionConfig, idKey 
 
 // Client returns the confluent-kafka-go producer, for what this package
 // doesn't cover. It is closed once the connection replaces the producer after
-// a fatal error.
+// a fatal error or a stuck transaction.
 func (p *Producer) Client() *ckafka.Producer {
 	return p.client
 }
@@ -146,6 +151,12 @@ func (p *Producer) HasFatalError() bool {
 	return p.fatal.Load()
 }
 
+// replaceable tells whether the connection must replace the producer, after a
+// fatal error, or after a commit or an abort that timed out on every attempt.
+func (p *Producer) replaceable() bool {
+	return p.stuck.Load() || p.HasFatalError()
+}
+
 // observe records err when it is a fatal error of librdkafka, and returns it.
 func (p *Producer) observe(err error) error {
 	var kafkaErr ckafka.Error
@@ -158,12 +169,13 @@ func (p *Producer) observe(err error) error {
 
 // errClosed is returned by a producer used after the connection closed it.
 func (p *Producer) errClosed() error {
-	return fmt.Errorf("kafka: the producer of the %q connection was closed after a fatal error: get the producer from the connection again", p.connection)
+	return fmt.Errorf("kafka: the producer of the %q connection was closed after a fatal error or a transaction that timed out: get the producer from the connection again", p.connection)
 }
 
 // close closes the producer once its running transaction, if any, ends. The
 // messages it still has are purged, as librdkafka can't deliver them after a
-// fatal error, and their delivery reports handled as failures before the
+// fatal error, and the next producer takes over a transaction stuck in a
+// commit or an abort, and their delivery reports handled as failures before the
 // client is closed, which ends the goroutines reading its channels.
 func (p *Producer) close() {
 	p.transactions.Lock()

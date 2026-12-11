@@ -62,7 +62,7 @@ func TestTheDefaultsMatchThePHPPackage(t *testing.T) {
 	if !conn.Consumer.AutoCommit || conn.Consumer.Timeout != 2*time.Second || conn.Consumer.GroupID == "" {
 		t.Errorf("got consumer config %+v", conn.Consumer)
 	}
-	if conn.Producer.FlushRetries != 10 || conn.Producer.FlushTimeout != time.Second || conn.Producer.Options["compression.codec"] != "snappy" {
+	if conn.Producer.FlushRetries != 10 || conn.Producer.FlushTimeout != time.Second || conn.Producer.TransactionTimeout != 30*time.Second || conn.Producer.Options["compression.codec"] != "snappy" {
 		t.Errorf("got producer config %+v", conn.Producer)
 	}
 	if cfg.MessageIDKey != "laravel-kafka::message-id" {
@@ -81,6 +81,9 @@ func TestConnectionsCanBeAddedInCode(t *testing.T) {
 	if cfg.Default != "analytics" || cfg.Connections["analytics"].Brokers != "analytics:9092" {
 		t.Errorf("got %+v", cfg)
 	}
+	if timeout := cfg.Connections["analytics"].Producer.TransactionTimeout; timeout != 30*time.Second {
+		t.Errorf("got a transaction timeout of %s, want 30s", timeout)
+	}
 }
 
 func TestAnInvalidConfigurationStopsTheApplication(t *testing.T) {
@@ -95,6 +98,14 @@ func TestAnInvalidConfigurationStopsTheApplication(t *testing.T) {
 		"no brokers": {
 			configure: func(cfg *kafka.Config) { cfg.Connections["analytics"] = kafka.NewConnectionConfig(" ") },
 			want:      `the Kafka connection "analytics" has no brokers`,
+		},
+		"negative transaction timeout": {
+			configure: func(cfg *kafka.Config) {
+				conn := kafka.NewConnectionConfig("payments:9092")
+				conn.Producer.TransactionTimeout = -time.Second
+				cfg.Connections["payments"] = conn
+			},
+			want: `the transaction timeout of the Kafka connection "payments" is negative (-1s)`,
 		},
 	}
 
