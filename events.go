@@ -50,9 +50,9 @@ type MessageDeliveryFailed struct {
 	Connection string
 }
 
-// CouldNotPublishMessage is dispatched when flushing a producer fails, with
+// PublishingFailed is dispatched when flushing a producer fails, with
 // messages still undelivered once the flush retries are used.
-type CouldNotPublishMessage struct {
+type PublishingFailed struct {
 	Err        error
 	Connection string
 }
@@ -91,9 +91,9 @@ type ConsumerStopped struct {
 	Err      error
 }
 
-// StartedConsumingMessage is dispatched when a consumer reads a message,
+// ConsumingMessage is dispatched when a consumer reads a message,
 // before deserializing it.
-type StartedConsumingMessage struct {
+type ConsumingMessage struct {
 	Message  *ConsumerMessage
 	Consumer *Consumer
 }

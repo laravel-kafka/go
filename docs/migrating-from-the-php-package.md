@@ -117,6 +117,10 @@ published.AssertPublishedOn("orders", kafkatest.Like(expected), func(m *kafka.Me
 })
 ```
 
+## Events
+
+The events keep the names of the PHP package, in the `kafka` package instead of `Junges\Kafka\Events`, so `PublishingFailed` and `ConsumingMessage` are `kafka.PublishingFailed` and `kafka.ConsumingMessage`. `MessageSentToDlq` becomes `kafka.MessageSentToDLQ`, like `WithDLQ`, and the `$throwable` property of the events becomes their `Err` field. They are dispatched through the application's event dispatcher, see [events](/advanced-usage/events).
+
 ## Not ported
 
 The Avro serializers and schema registry of the PHP package aren't part of this package yet. confluent-kafka-go's `schemaregistry` packages can back a `kafka.Serializer` and a `kafka.Deserializer` of your own.

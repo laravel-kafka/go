@@ -191,7 +191,7 @@ func (p *Producer) headers(message *Message) []ckafka.Header {
 
 // Flush waits until every queued message is delivered, waiting up to the
 // connection's flush timeout and trying again up to its flush retries. When
-// messages are still undelivered, it dispatches [CouldNotPublishMessage] and
+// messages are still undelivered, it dispatches [PublishingFailed] and
 // returns a [*CouldNotPublishError].
 func (p *Producer) Flush(ctx context.Context) error {
 	if p.client.Len() == 0 {
@@ -210,7 +210,7 @@ func (p *Producer) Flush(ctx context.Context) error {
 		}
 		if attempt >= retries {
 			err := &CouldNotPublishError{Connection: p.connection, Undelivered: undelivered}
-			dispatch(ctx, CouldNotPublishMessage{Err: err, Connection: p.connection})
+			dispatch(ctx, PublishingFailed{Err: err, Connection: p.connection})
 
 			return err
 		}

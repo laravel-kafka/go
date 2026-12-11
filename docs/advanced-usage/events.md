@@ -42,7 +42,7 @@ An error a listener returns is reported, and never fails the message or the cons
 | `MessagePublished` | A message was queued on the producer. It is delivered in the background, so this does not mean Kafka received it. | `Message`, the published `*kafka.Message`, and `Connection`. |
 | `MessageDelivered` | Kafka acknowledged a queued message. | `Topic`, `Partition`, `Offset`, `Key`, `MessageID` and `Connection`. |
 | `MessageDeliveryFailed` | A queued message could not be delivered, for instance because its topic does not exist or it was not acknowledged within `message.timeout.ms`. | `Topic`, `Partition`, `Key`, `Payload`, `Headers`, `Err`, `MessageID` and `Connection`. |
-| `CouldNotPublishMessage` | Flushing the producer failed, after its retries. The error is also returned by the flush, or reported when the flush tick runs it. | `Err`, a `*kafka.CouldNotPublishError`, and `Connection`. |
+| `PublishingFailed` | Flushing the producer failed, after its retries. The error is also returned by the flush, or reported when the flush tick runs it. | `Err`, a `*kafka.CouldNotPublishError`, and `Connection`. |
 
 The `Connection` of the producer events is the name of the connection the message was published on, as configured in `Config.Connections`, so listeners can tell the clusters of an application apart, or publish a message again on the same one.
 
@@ -57,7 +57,7 @@ Every consumer event has a `Consumer` field, the `*kafka.Consumer` that dispatch
 | `ConsumerStarting` | The consumer starts consuming, before it connects to Kafka. | |
 | `PartitionsAssigned` | Partitions were assigned to the consumer, on a consumer group rebalance. | `Partitions`, a list of `kafka.TopicPartition`. |
 | `PartitionsRevoked` | Partitions were revoked from the consumer, on a consumer group rebalance. | `Partitions`, a list of `kafka.TopicPartition`. |
-| `StartedConsumingMessage` | A message was received, before it is deserialized and handled. | `Message`, the received `*kafka.ConsumerMessage`, with its raw `Payload`. |
+| `ConsumingMessage` | A message was received, before it is deserialized and handled. | `Message`, the received `*kafka.ConsumerMessage`, with its raw `Payload`. |
 | `MessageConsumed` | The handler processed a message. | `Message`, the `*kafka.ConsumerMessage` the handler received, with its attempt number. |
 | `RetryingMessage` | The handler failed and the message will be [retried](/consuming-messages/handling-failed-messages#retrying-failed-messages), after the backoff. | `Message`, with the number of the attempt that failed, and `Err`. |
 | `MessageFailed` | A message is handled as failed, once its retries are used, before it is sent to the dead letter queue, skipped, or stops the consumer. | `Message`, the `*kafka.ConsumerMessage` the handler last received, and `Err`. A message that can't be deserialized fails right away, without a body. |

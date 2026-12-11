@@ -17,6 +17,8 @@ The `DLQ` field of `ConsumerOptions` is now the dead letter queue topic, a strin
 
 The builder methods follow one naming convention, like the PHP package: `With` methods set a value, `On` methods register an event callback, and `Using` methods register a function that computes something. `UsingHandler`, `UsingDeserializer` and `UsingSerializer` (on pending messages) were renamed to `WithHandler`, `WithDeserializer` and `WithSerializer`. `WithHandler` now takes a `kafka.Handler`, and the function it took is given to `WithHandlerFunc` instead. `UsingCommitter` was renamed to `CreateCommitterUsing`, as it receives the function that creates the committer. `WithManualCommit` was removed, as it was the same as `WithAutoCommit(false)`.
 
+The event names follow the PHP package too. `CouldNotPublishMessage` was renamed to `PublishingFailed`, so it no longer shares its name with the `CouldNotPublishError` error, and `StartedConsumingMessage` was renamed to `ConsumingMessage`, pairing with `MessageConsumed` as `PublishingMessage` pairs with `MessagePublished`.
+
 ## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.
