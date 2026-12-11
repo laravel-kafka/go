@@ -49,13 +49,12 @@ Only the topic and the body of the messages are usually relevant. The partition 
 
 ### Failed messages
 
-Faked consumers handle failed messages like real ones: they are [retried](/consuming-messages/handling-failed-messages), with the attempt number in the `Attempts` field of the message, the failure callback is called, and the message is then sent to the dead letter queue, skipped, or stops the consumer with a `*kafka.StoppedOnFailureError`. Instead of publishing messages to the dead letter queue, faked consumers only dispatch the `kafka.MessageSentToDLQ` event, with the [headers](/consuming-messages/configuring-consumer-options#configuring-a-dead-letter-queue) a real dead letter would have, so you can assert that a message was sent to it with the event fake:
+Faked consumers handle failed messages like real ones: they are [retried](/consuming-messages/handling-failed-messages), with the attempt number in the `Attempts` field of the message, the failure callback is called, and the message is then sent to the dead letter queue, skipped, or stops the consumer with a `*kafka.StoppedOnFailureError`. Messages sent to the dead letter queue are recorded like any published message, with the `Body` of the consumed message (not serialized), its key and headers, and the [headers describing the failure](/consuming-messages/configuring-consumer-options#configuring-a-dead-letter-queue). You can assert them like the messages your code publishes:
 
 ```go
 func TestInvalidOrdersGoToTheDeadLetterQueue(t *testing.T) {
 	client := tests.New(t)
-	dispatched := eventtest.New(client, eventtest.Only(kafka.MessageSentToDLQ{}))
-	kafkatest.New(t, client).ShouldReceiveMessages(
+	published := kafkatest.New(t, client).ShouldReceiveMessages(
 		&kafka.ConsumerMessage{Topic: "orders", Body: map[string]any{"id": "not a number"}},
 	)
 
@@ -67,9 +66,15 @@ func TestInvalidOrdersGoToTheDeadLetterQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dispatched.AssertDispatched[kafka.MessageSentToDLQ]()
+	published.AssertPublishedOn("orders-dlq", func(message *kafka.Message) bool {
+		header, _ := message.Header(kafka.DLQHeaderOriginalTopic)
+
+		return header == "orders"
+	})
 }
 ```
+
+Like the dead letter queue producer of a real consumer, recording a dead letter never requires a transaction, so faked consumers on a connection with a `transactional.id` record their dead letters too. The `kafka.MessageSentToDLQ` event is dispatched as well, so tests asserting it with the event fake keep working. Since dead letters count as published messages, `AssertNothingPublished` and `AssertPublishedTimes` see them: a test of a consumer with a dead letter queue that only cares about another topic should use `AssertNothingPublishedOn` or `AssertPublishedOnTimes` with that topic.
 
 ### Testing consumer definitions
 

@@ -718,6 +718,8 @@ func (c *Consumer) sendToDLQ(ctx context.Context, message *ConsumerMessage, head
 		if err != nil {
 			return fmt.Errorf("kafka: sending the message at offset %d of %s [%d] to the dead letter queue %s: %w", message.Offset, message.Topic, message.Partition, c.config.dlq, err)
 		}
+	} else {
+		c.recordFakeDLQ(message, headers)
 	}
 
 	dispatch(ctx, MessageSentToDLQ{

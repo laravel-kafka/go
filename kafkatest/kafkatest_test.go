@@ -47,12 +47,15 @@ func (s *StoreOrder) Handle(_ context.Context, message *kafka.ConsumerMessage, _
 	return s.fail
 }
 
-func newApp(t *testing.T, store *StoreOrder) *laraveltest.Client {
+func newApp(t *testing.T, store *StoreOrder, configure ...func(cfg *kafka.Config)) *laraveltest.Client {
 	t.Helper()
 
 	return laraveltest.New(t, laravel.Options{
 		Packages: []laravel.Package{kafka.New(func(cfg *kafka.Config, _ *config.Env) {
 			cfg.Consumers = []kafka.Definition{store}
+			for _, change := range configure {
+				change(cfg)
+			}
 		})},
 		Routes: laravel.Routes{
 			Bare: func(route *routing.Router, _ *config.Config) {
@@ -164,6 +167,53 @@ func TestFakedConsumersGoThroughTheFailurePipeline(t *testing.T) {
 			// Messages given to the fake have no timestamp, unless the test sets one.
 			!hasTimestamp
 	})
+}
+
+func TestFakedConsumersRecordTheirDeadLettersAsPublished(t *testing.T) {
+	store := &StoreOrder{fail: errors.New("invalid")}
+	client := newApp(t, store)
+	fake := kafkatest.New(t, client).ShouldReceiveMessages(
+		&kafka.ConsumerMessage{
+			Topic:   "orders",
+			Offset:  7,
+			Key:     "order-1",
+			Headers: map[string]string{"x-trace": "trace", "laravel-kafka::message-id": "order-1-id"},
+			Body:    map[string]any{"id": 1},
+		},
+	)
+
+	client.Command("kafka:consume store-order").AssertSuccessful()
+
+	fake.AssertPublishedOnTimes("orders-dlq", 1, func(message *kafka.Message) bool {
+		body, _ := message.Body().(map[string]any)
+		headers := message.Headers()
+
+		return body["id"] == 1 &&
+			message.ID() == "order-1-id" &&
+			message.Key() == "order-1" &&
+			headers["x-trace"] == "trace" &&
+			headers[kafka.DLQHeaderOriginalTopic] == "orders" &&
+			headers[kafka.DLQHeaderOriginalOffset] == "7" &&
+			headers[kafka.DLQHeaderAttempts] == "2" &&
+			headers[kafka.DLQHeaderErrorMessage] == "invalid"
+	})
+	fake.AssertNothingPublishedOn("orders")
+}
+
+func TestFakedConsumersRecordTheirDeadLettersOnTransactionalConnections(t *testing.T) {
+	store := &StoreOrder{fail: errors.New("invalid")}
+	client := newApp(t, store, func(cfg *kafka.Config) {
+		cfg.Connections["default"].Producer.Options["transactional.id"] = "orders"
+	})
+	events := eventtest.New(client, eventtest.Only(kafka.MessageSentToDLQ{}))
+	fake := kafkatest.New(t, client).ShouldReceiveMessages(&kafka.ConsumerMessage{Topic: "orders", Body: map[string]any{"id": 1}})
+
+	client.Command("kafka:consume store-order").AssertSuccessful()
+
+	// Like the dead letter queue producer of a real consumer, the fake doesn't
+	// require a transaction to record dead letters.
+	fake.AssertPublishedOnTimes("orders-dlq", 1)
+	events.AssertDispatchedTimes[kafka.MessageSentToDLQ](1)
 }
 
 func TestFakedConsumersStopOnFailureWithoutADeadLetterQueue(t *testing.T) {

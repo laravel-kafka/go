@@ -127,6 +127,8 @@ published.AssertPublishedOn("orders", kafkatest.Like(expected), func(m *kafka.Me
 })
 ```
 
+As in the PHP package, the messages faked consumers send to the dead letter queue are recorded as published, with the body of the consumed message, so `AssertPublishedOn("orders-dlq")` sees them.
+
 ## Events
 
 The events keep the names of the PHP package, in the `kafka` package instead of `Junges\Kafka\Events`, so `PublishingFailed` and `ConsumingMessage` are `kafka.PublishingFailed` and `kafka.ConsumingMessage`. `MessageSentToDlq` becomes `kafka.MessageSentToDLQ`, like `WithDLQ`, and the `$throwable` property of the events becomes their `Err` field. They are dispatched through the application's event dispatcher, see [events](/advanced-usage/events).
