@@ -49,7 +49,7 @@ Only the topic and the body of the messages are usually relevant. The partition 
 
 ### Failed messages
 
-Faked consumers handle failed messages like real ones: they are [retried](/consuming-messages/handling-failed-messages), with the attempt number in the `Attempts` field of the message, the failure callback is called, and the message is then sent to the dead letter queue, skipped, or stops the consumer with a `*kafka.StoppedOnFailureError`. Instead of publishing messages to the dead letter queue, faked consumers only dispatch the `kafka.MessageSentToDLQ` event, so you can assert that a message was sent to it with the event fake:
+Faked consumers handle failed messages like real ones: they are [retried](/consuming-messages/handling-failed-messages), with the attempt number in the `Attempts` field of the message, the failure callback is called, and the message is then sent to the dead letter queue, skipped, or stops the consumer with a `*kafka.StoppedOnFailureError`. Instead of publishing messages to the dead letter queue, faked consumers only dispatch the `kafka.MessageSentToDLQ` event, with the [headers](/consuming-messages/configuring-consumer-options#configuring-a-dead-letter-queue) a real dead letter would have, so you can assert that a message was sent to it with the event fake:
 
 ```go
 func TestInvalidOrdersGoToTheDeadLetterQueue(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -685,22 +684,12 @@ func (c *Consumer) notifyFailure(ctx context.Context, message *ConsumerMessage, 
 }
 
 // sendToDLQ sends a failed message to the dead letter queue, with its
-// original payload, key and headers, and headers describing the error. It
+// original payload, key and headers, and headers describing where it came
+// from and why it failed, the same for real and faked consumers. It
 // waits for the delivery, so the offset of the message is only stored once
 // the dead letter queue has it.
 func (c *Consumer) sendToDLQ(ctx context.Context, message *ConsumerMessage, headers map[string]string, failure error, record *ckafka.Message) error {
-	headers = maps.Clone(headers)
-	headers["kafka_throwable_message"] = failure.Error()
-	headers["kafka_throwable_code"] = strconv.Itoa(int(errorCode(failure)))
-	headers["kafka_throwable_class_name"] = fmt.Sprintf("%T", rootCause(failure))
-	var extra DLQHeaders
-	if errors.As(failure, &extra) {
-		for name, value := range extra.DLQHeaders() {
-			if name != "" {
-				headers[name] = value
-			}
-		}
-	}
+	headers = dlqHeaders(message, headers, failure, c.config.groupID, time.Now())
 
 	payload, key := fakePayload(message), []byte(message.Key)
 	if record != nil {

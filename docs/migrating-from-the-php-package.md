@@ -111,6 +111,8 @@ func(ctx context.Context, message *kafka.ConsumerMessage, next kafka.Next) error
 
 Failed messages are reported through the application's error handler, which logs them, and retries are logged as warnings. There is no `Logger` contract: configure what is logged, and where, with the application's log channels and `slog` handlers.
 
+Messages sent to the dead letter queue carry the same headers as in the PHP package, so dead letters of Go and PHP consumers can be read the same way. The constants of `Junges\Kafka\Consumers\DeadLetterHeaders` become constants of the `kafka` package, such as `kafka.DLQHeaderOriginalTopic` for `ORIGINAL_TOPIC`, and the exception headers are named after errors, so `EXCEPTION_CLASS` becomes `kafka.DLQHeaderErrorType`. The class of the exception is the type of the error, and its code the librdkafka error code. An error adds headers of its own by implementing the `kafka.DLQHeaders` interface, as PHP exceptions implement `ContextAware`. See [configuring a dead letter queue](/consuming-messages/configuring-consumer-options#configuring-a-dead-letter-queue).
+
 ## Committing offsets
 
 `commit()` becomes `Commit(ctx)`, `CommitMessage(ctx, message)` and `CommitOffsets(ctx, offsets)`. There is no `commitAsync()`, because confluent-kafka-go only commits synchronously. A custom committer implements `kafka.Committer`, and `CreateCommitterUsing` takes the function that creates it from the librdkafka consumer.

@@ -149,7 +149,20 @@ func TestFakedConsumersGoThroughTheFailurePipeline(t *testing.T) {
 
 	events.AssertDispatchedTimes[kafka.RetryingMessage](1)
 	events.AssertDispatched(func(e kafka.MessageSentToDLQ) bool {
-		return e.Topic == "orders-dlq" && string(e.Payload) == `{"id":1}` && e.Headers["kafka_throwable_message"] == "invalid"
+		_, hasTimestamp := e.Headers[kafka.DLQHeaderOriginalTimestamp]
+
+		return e.Topic == "orders-dlq" && string(e.Payload) == `{"id":1}` &&
+			e.Headers[kafka.DLQHeaderOriginalTopic] == "orders" &&
+			e.Headers[kafka.DLQHeaderOriginalPartition] == "0" &&
+			e.Headers[kafka.DLQHeaderOriginalOffset] == "0" &&
+			e.Headers[kafka.DLQHeaderConsumerGroup] != "" &&
+			e.Headers[kafka.DLQHeaderAttempts] == "2" &&
+			e.Headers[kafka.DLQHeaderFailedAt] != "" &&
+			e.Headers[kafka.DLQHeaderErrorType] == "*errors.errorString" &&
+			e.Headers[kafka.DLQHeaderErrorMessage] == "invalid" &&
+			e.Headers[kafka.DLQHeaderErrorCode] == "0" &&
+			// Messages given to the fake have no timestamp, unless the test sets one.
+			!hasTimestamp
 	})
 }
 
