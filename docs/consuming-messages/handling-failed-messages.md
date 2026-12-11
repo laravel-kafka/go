@@ -63,6 +63,8 @@ func handle(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka
 }
 ```
 
+[Consumer types](/consuming-messages/class-structure) set the same with the `Tries` and `Backoff` fields of their `ConsumerOptions`, which follow the conventions of queued jobs: `Tries` is the total number of attempts, including the first one, so the last attempt is the one where `Attempts` equals `Tries`. A consumer type with `Tries: 3` and `Backoff: []time.Duration{time.Second}` is the same as `RetryFailedMessages(2, time.Second)`. To retry only some errors with `RetryFailedMessagesWhen`, described below, call it from the `Configure` method of the type instead. It replaces what `Tries` and `Backoff` set, and takes the number of retries rather than tries.
+
 Once all retries are used, the message is handled as failed: the [failure callback](#being-notified-of-failed-messages) is called, and the message is sent to the dead letter queue, stops the consumer, or is skipped, depending on the configuration. Retries also end early when the consumer is asked to stop, for instance by Ctrl+C or `SIGTERM`.
 
 Some failures will never succeed no matter how many times the handler is called, such as a validation error or a database constraint violation. To retry only some of them, use the `RetryFailedMessagesWhen` method. Its function receives the error returned by the handler, and the message is retried only when the function returns `true`:

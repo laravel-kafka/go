@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -173,6 +174,54 @@ func TestConsumerNamesMustBeUnique(t *testing.T) {
 	})
 
 	if err == nil || !strings.Contains(err.Error(), `two Kafka consumers are named "a"`) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// retriedConsumer is a definition whose handler always fails, recording the
+// attempts of the messages it receives.
+type retriedConsumer struct {
+	tries    int
+	attempts []int
+}
+
+func (r *retriedConsumer) ConsumerOptions() kafka.ConsumerOptions {
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, Tries: r.tries, SkipFailedMessages: true}
+}
+
+func (r *retriedConsumer) Handle(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
+	r.attempts = append(r.attempts, message.Attempts)
+
+	return errors.New("invalid")
+}
+
+func TestDefinitionsHandleAFailedMessageAsManyTimesAsTheyTry(t *testing.T) {
+	t.Parallel()
+
+	for tries, want := range map[int][]int{0: {1}, 1: {1}, 3: {1, 2, 3}} {
+		t.Run(fmt.Sprint(tries), func(t *testing.T) {
+			t.Parallel()
+			cluster := newCluster(t, "orders")
+			cluster.produce("orders", values("1")...)
+			client := cluster.app(nil)
+			definition := &retriedConsumer{tries: tries}
+
+			consume(t, client.Context(), kafka.ConsumerFor(definition).StopAfterMessages(1))
+
+			if !slices.Equal(definition.attempts, want) {
+				t.Errorf("got attempts %v, want %v", definition.attempts, want)
+			}
+		})
+	}
+}
+
+func TestDefinitionsMustTryEachMessageAtLeastOnce(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, nil)
+
+	_, err := kafka.ConsumerFor(&retriedConsumer{tries: -1}).Build(client.Context())
+
+	if err == nil || !strings.Contains(err.Error(), `the Tries of the consumer "retried-consumer" is -1: a consumer must try each message at least once`) {
 		t.Errorf("got %v", err)
 	}
 }
