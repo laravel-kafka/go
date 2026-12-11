@@ -27,7 +27,7 @@
 //	type StoreOrder struct{}
 //
 //	func (StoreOrder) ConsumerOptions() kafka.ConsumerOptions {
-//		return kafka.ConsumerOptions{Topics: []string{"orders"}, DLQ: true}
+//		return kafka.ConsumerOptions{Topics: []string{"orders"}, DLQ: "orders-dlq"}
 //	}
 //
 //	func (StoreOrder) Handle(ctx context.Context, message *kafka.ConsumerMessage, consumer *kafka.Consumer) error {

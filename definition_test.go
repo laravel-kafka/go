@@ -26,7 +26,7 @@ type StoreOrder struct {
 }
 
 func (*StoreOrder) ConsumerOptions() kafka.ConsumerOptions {
-	return kafka.ConsumerOptions{Topics: []string{"orders"}, Group: "orders", DLQ: true}
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, Group: "orders", DLQ: "orders-dlq"}
 }
 
 func (s *StoreOrder) Handle(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
@@ -66,6 +66,62 @@ func TestDefinitionsAreNamedAfterTheirType(t *testing.T) {
 
 	if err != nil || consumer.Name() != "store-order" || consumer.GroupID() != "orders" || consumer.DLQ() != "orders-dlq" {
 		t.Errorf("got %v, %v", consumer, err)
+	}
+}
+
+// dlqConsumer is a definition with the given dead letter queue topic, which
+// configure may change on the builder.
+type dlqConsumer struct {
+	dlq       string
+	configure func(builder *kafka.ConsumerBuilder)
+}
+
+func (d dlqConsumer) ConsumerOptions() kafka.ConsumerOptions {
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, DLQ: d.dlq}
+}
+
+func (dlqConsumer) Handle(context.Context, *kafka.ConsumerMessage, *kafka.Consumer) error {
+	return nil
+}
+
+func (d dlqConsumer) Configure(builder *kafka.ConsumerBuilder) {
+	if d.configure != nil {
+		d.configure(builder)
+	}
+}
+
+func TestTheDeadLetterQueueOfADefinitionIsItsTopic(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, nil)
+
+	tests := map[string]struct {
+		definition dlqConsumer
+		want       string
+	}{
+		"topic":   {dlqConsumer{dlq: "orders-failed"}, "orders-failed"},
+		"none":    {dlqConsumer{}, ""},
+		"default": {dlqConsumer{configure: func(builder *kafka.ConsumerBuilder) { builder.WithDLQ() }}, "orders-dlq"},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			consumer, err := kafka.ConsumerFor(test.definition).Build(client.Context())
+
+			if err != nil || consumer.DLQ() != test.want {
+				t.Errorf("got %v, %v, want %q", consumer, err, test.want)
+			}
+		})
+	}
+}
+
+func TestDefinitionsRejectABlankDeadLetterQueue(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, nil)
+
+	_, err := kafka.ConsumerFor(dlqConsumer{dlq: "  "}).Build(client.Context())
+
+	if err == nil || !strings.Contains(err.Error(), "the dead letter queue topic can't be blank") {
+		t.Errorf("got %v", err)
 	}
 }
 
@@ -236,7 +292,7 @@ func TestDefinitionsMustTryEachMessageAtLeastOnce(t *testing.T) {
 // failures for which skip returns true.
 type skippingConsumer struct {
 	tries   int
-	dlq     bool
+	dlq     string
 	skip    func(err error) bool
 	handled []any
 	asked   []error
@@ -321,7 +377,7 @@ func TestDefinitionsAreAskedToSkipOnceAfterTheLastTry(t *testing.T) {
 
 func TestDefinitionsAreNotAskedToSkipMessagesSentToTheDeadLetterQueue(t *testing.T) {
 	t.Parallel()
-	definition := &skippingConsumer{dlq: true, skip: func(error) bool { return false }}
+	definition := &skippingConsumer{dlq: "orders-dlq", skip: func(error) bool { return false }}
 
 	if err := consumeFaked(t, definition, "fail"); err != nil {
 		t.Fatal(err)

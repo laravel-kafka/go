@@ -32,7 +32,7 @@ type StoreOrder struct {
 }
 
 func (*StoreOrder) ConsumerOptions() kafka.ConsumerOptions {
-	return kafka.ConsumerOptions{Topics: []string{"orders"}, Tries: 2, DLQ: true}
+	return kafka.ConsumerOptions{Topics: []string{"orders"}, Tries: 2, DLQ: "orders-dlq"}
 }
 
 func (s *StoreOrder) Handle(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {

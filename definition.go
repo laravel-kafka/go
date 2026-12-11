@@ -23,7 +23,7 @@ import (
 //			Group:   "orders",
 //			Tries:   3,
 //			Backoff: []time.Duration{time.Second, 5 * time.Second},
-//			DLQ:     true,
+//			DLQ:     "orders-dlq",
 //		}
 //	}
 //
@@ -68,11 +68,11 @@ type ConsumerOptions struct {
 	// queued job: each retry uses the next entry, and the last one repeats
 	// for the remaining retries. An empty slice retries right away.
 	Backoff []time.Duration
-	// DLQ sends failed messages to a dead letter queue named after the first
-	// topic followed by "-dlq".
-	DLQ bool
-	// DLQTopic sends failed messages to the given dead letter queue.
-	DLQTopic string
+	// DLQ is the topic failed messages are sent to, once their tries are
+	// used. Empty means no dead letter queue, and a topic made of spaces
+	// makes Build fail. To name it after the first topic followed by "-dlq",
+	// call WithDLQ on the builder from a Configure method instead.
+	DLQ string
 	// Middleware are the middleware the messages go through.
 	Middleware []Middleware
 }
@@ -123,11 +123,8 @@ func ConsumerFor(definition Definition) *ConsumerBuilder {
 	if options.Group != "" {
 		builder.WithGroupID(options.Group)
 	}
-	switch {
-	case options.DLQTopic != "":
-		builder.WithDLQTopic(options.DLQTopic)
-	case options.DLQ:
-		builder.WithDLQ()
+	if options.DLQ != "" {
+		builder.WithDLQTopic(options.DLQ)
 	}
 	if skipper, ok := definition.(Skipper); ok {
 		builder.SkipFailedMessagesWhen(skipper.ShouldSkipFailedMessage)

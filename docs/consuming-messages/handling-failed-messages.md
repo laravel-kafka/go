@@ -98,6 +98,8 @@ The consumer waits during the backoff, so no other message is consumed while a m
 
 When a dead letter queue is configured with `WithDLQ` or `WithDLQTopic`, failed messages are published to the dead letter queue topic before their offsets are committed, and the consumer moves on to the next message instead of stopping. See [configuring a dead letter queue](/consuming-messages/configuring-consumer-options) for details.
 
+[Consumer definitions](/consuming-messages/class-structure) set the dead letter queue topic in the `DLQ` field of their options, like `DLQ: "orders-dlq"`, or call `builder.WithDLQ()` from their `Configure` method to name it after the first topic.
+
 ## Skipping failed messages
 
 If losing a failed message is acceptable, use the `SkipFailedMessages` method. The consumer then commits the offset of the failed message and moves on to the next one, so **the failed message is not consumed again**:

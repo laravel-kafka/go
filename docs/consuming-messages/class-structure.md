@@ -32,7 +32,7 @@ func (StoreOrder) ConsumerOptions() kafka.ConsumerOptions {
 		Group:   "orders",
 		Tries:   3,
 		Backoff: []time.Duration{time.Second},
-		DLQ:     true,
+		DLQ:     "orders-dlq",
 	}
 }
 
@@ -69,8 +69,7 @@ Only `Topics` and `Handle` are required. The other fields have defaults:
 | `Group` | The consumer group. Defaults to `""`, which uses the group of the connection. |
 | `Tries` | How many times a message may be handled before it is handled as failed, including the first attempt, like the `Tries` of a queued job. Defaults to `0`, which means a single attempt, like `1`, so failed messages are not retried. A negative value makes the consumer fail to build. See [handling failed messages](/consuming-messages/handling-failed-messages). |
 | `Backoff` | How long to wait before each retry, like the `Backoff` of a queued job, such as `[]time.Duration{time.Second, 5 * time.Second, 10 * time.Second}`. Each retry uses the next one, and the last one is used for the remaining retries. Defaults to no wait. Unlike a job, which is released back to the queue, the consumer waits and consumes nothing else meanwhile, so keep the total wait [below the poll interval](/consuming-messages/handling-failed-messages#retrying-failed-messages). |
-| `DLQ` | Whether failed messages are sent to the dead letter queue, named after the first topic followed by `-dlq`. Defaults to `false`. |
-| `DLQTopic` | The dead letter queue topic, instead of the one `DLQ` names. Defaults to `""`, which disables the dead letter queue unless `DLQ` is set. |
+| `DLQ` | The topic failed messages are sent to, after all their tries fail. Defaults to `""`, which disables the dead letter queue. A topic made only of spaces makes the consumer fail to build. To name it after the first topic followed by `-dlq`, call `builder.WithDLQ()` from a `Configure` method instead. |
 | `Middleware` | The [middleware](/advanced-usage/middlewares) each message goes through before reaching `Handle`. |
 | `Name` | The name of the consumer, see [naming consumers](#naming-consumers). |
 

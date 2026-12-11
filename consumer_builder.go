@@ -208,8 +208,16 @@ func (b *ConsumerBuilder) WithDLQ() *ConsumerBuilder {
 }
 
 // WithDLQTopic sends the messages that fail to the given dead letter queue.
+// Build returns an error when the topic is blank: call WithDLQ to name the
+// dead letter queue after the first topic.
 func (b *ConsumerBuilder) WithDLQTopic(topic string) *ConsumerBuilder {
-	return b.change(func(cfg *consumerConfig) { cfg.dlq, cfg.defaultDLQ = topic, false })
+	return b.change(func(cfg *consumerConfig) {
+		if strings.TrimSpace(topic) == "" {
+			cfg.invalid = append(cfg.invalid, fmt.Errorf("kafka: WithDLQTopic(%q): the dead letter queue topic can't be blank: call WithDLQ to name it after the first topic", topic))
+			return
+		}
+		cfg.dlq, cfg.defaultDLQ = topic, false
+	})
 }
 
 // WithSASL authenticates the consumer with the given credentials, instead of

@@ -509,6 +509,8 @@ func TestInvalidConsumersFailToBuild(t *testing.T) {
 	}{
 		"no topics":              {kafka.NewConsumer(), "has no topics"},
 		"dlq without name":       {kafka.NewConsumer().AssignPartitions().WithDLQ(), "dead letter queue"},
+		"empty dlq topic":        {kafka.NewConsumer("orders").WithDLQTopic(""), `WithDLQTopic(""): the dead letter queue topic can't be blank: call WithDLQ to name it after the first topic`},
+		"blank dlq topic":        {kafka.NewConsumer("orders").WithDLQTopic("  "), `WithDLQTopic("  ")`},
 		"negative retries":       {kafka.NewConsumer("orders").RetryFailedMessages(-1), "can be negative"},
 		"no message limit":       {kafka.NewConsumer("orders").StopAfterMessages(0), "StopAfterMessages(0): the consumer can only stop after at least 1 message"},
 		"negative message limit": {kafka.NewConsumer("orders").StopAfterMessages(-1), "StopAfterMessages(-1)"},
