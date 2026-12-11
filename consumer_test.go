@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -275,7 +277,7 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 	events := eventtest.New(client, eventtest.Only(kafka.MessageSentToDLQ{}))
 	handler := &recorder{failures: []error{fmt.Errorf("storing the order: %w", missingCustomer{})}}
 
-	consume(t, client.Context(), kafka.NewConsumer("orders").WithHandler(handler).WithDLQ().StopAfterMessages(2))
+	consume(t, client.Context(), kafka.NewConsumer("orders").WithGroupID("orders").WithHandler(handler).WithDLQ().StopAfterMessages(2))
 
 	if got := handler.bodies(); len(got) != 2 {
 		t.Errorf("handled %v, want the consumer to carry on after the failed message", got)
@@ -284,12 +286,36 @@ func TestFailedMessagesAreSentToTheDeadLetterQueue(t *testing.T) {
 	if string(dead.Key) != "1" || string(dead.Value) != `{"id":1}` || header(dead, "source") != "checkout" {
 		t.Errorf("got %+v", dead)
 	}
-	if header(dead, "kafka_throwable_message") != "storing the order: the customer is missing" ||
-		header(dead, "kafka_throwable_class_name") != "kafka_test.missingCustomer" ||
-		header(dead, "customer_id") != "42" {
-		t.Errorf("got headers %v", dead.Headers)
+	published := map[string]string{}
+	for _, h := range dead.Headers {
+		published[h.Key] = string(h.Value)
 	}
-	events.AssertDispatched(func(e kafka.MessageSentToDLQ) bool { return e.Topic == "orders-dlq" && e.Key == "1" })
+	want := map[string]string{
+		"source":                         "checkout",
+		"customer_id":                    "42",
+		kafka.DLQHeaderOriginalTopic:     "orders",
+		kafka.DLQHeaderOriginalPartition: "0",
+		kafka.DLQHeaderOriginalOffset:    "0",
+		kafka.DLQHeaderConsumerGroup:     "orders",
+		kafka.DLQHeaderAttempts:          "1",
+		kafka.DLQHeaderErrorType:         "kafka_test.missingCustomer",
+		kafka.DLQHeaderErrorMessage:      "storing the order: the customer is missing",
+		kafka.DLQHeaderErrorCode:         "0",
+	}
+	for name, value := range want {
+		if published[name] != value {
+			t.Errorf("header %s = %q, want %q", name, published[name], value)
+		}
+	}
+	if _, err := strconv.ParseInt(published[kafka.DLQHeaderOriginalTimestamp], 10, 64); err != nil {
+		t.Errorf("original timestamp %q: %v", published[kafka.DLQHeaderOriginalTimestamp], err)
+	}
+	if _, err := strconv.ParseInt(published[kafka.DLQHeaderFailedAt], 10, 64); err != nil {
+		t.Errorf("failed at %q: %v", published[kafka.DLQHeaderFailedAt], err)
+	}
+	events.AssertDispatched(func(e kafka.MessageSentToDLQ) bool {
+		return e.Topic == "orders-dlq" && e.Key == "1" && maps.Equal(e.Headers, published)
+	})
 }
 
 func TestTheDeadLetterQueueOfATransactionalConnectionNeedsNoTransaction(t *testing.T) {

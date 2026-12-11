@@ -19,19 +19,20 @@ func TestTheDefaultConnectionIsReadFromTheEnvironment(t *testing.T) {
 		"KAFKA_SECURITY_PROTOCOL":        "SSL",
 		"KAFKA_USERNAME":                 "user",
 		"KAFKA_PASSWORD":                 "secret",
-		"KAFKA_MECHANISMS":               "SCRAM-SHA-512",
+		"KAFKA_MECHANISM":                "SCRAM-SHA-512",
 		"KAFKA_COMPRESSION_TYPE":         "lz4",
 		"KAFKA_AUTO_COMMIT":              "false",
 		"KAFKA_CONSUMER_DEFAULT_TIMEOUT": "500",
 		"KAFKA_OFFSET_RESET":             "earliest",
-		"MESSAGE_ID_KEY":                 "message-id",
+		"KAFKA_MESSAGE_ID_KEY":           "message-id",
+		"KAFKA_CACHE_STORE":              "database",
 	}))
 
 	cfg := kafka.From(client.Context()).Config()
 	conn := cfg.Connections["default"]
 
-	if cfg.Default != "default" || cfg.MessageIDKey != "message-id" {
-		t.Errorf("got default %q and message id key %q", cfg.Default, cfg.MessageIDKey)
+	if cfg.Default != "default" || cfg.MessageIDKey != "message-id" || cfg.CacheStore != "database" {
+		t.Errorf("got default %q, message id key %q and cache store %q", cfg.Default, cfg.MessageIDKey, cfg.CacheStore)
 	}
 	if conn.Brokers != "kafka-1:9092,kafka-2:9092" || conn.SecurityProtocol != "SSL" {
 		t.Errorf("got brokers %q and protocol %q", conn.Brokers, conn.SecurityProtocol)
@@ -64,6 +65,23 @@ func TestTheDefaultsMatchThePHPPackage(t *testing.T) {
 	}
 	if conn.Producer.FlushRetries != 10 || conn.Producer.FlushTimeout != time.Second || conn.Producer.TransactionTimeout != 30*time.Second || conn.Producer.Options["compression.codec"] != "snappy" {
 		t.Errorf("got producer config %+v", conn.Producer)
+	}
+	if cfg.MessageIDKey != "laravel-kafka::message-id" || cfg.CacheStore != "" {
+		t.Errorf("got message id key %q and cache store %q", cfg.MessageIDKey, cfg.CacheStore)
+	}
+}
+
+func TestTheOldEnvironmentVariablesAreNotRead(t *testing.T) {
+	client := newApp(t, nil, laraveltest.Env(map[string]string{
+		"KAFKA_USERNAME":   "user",
+		"KAFKA_MECHANISMS": "SCRAM-SHA-512",
+		"MESSAGE_ID_KEY":   "message-id",
+	}))
+
+	cfg := kafka.From(client.Context()).Config()
+
+	if mechanism := cfg.Connections["default"].SASL.Mechanism; mechanism != "PLAIN" {
+		t.Errorf("got mechanism %q, want PLAIN", mechanism)
 	}
 	if cfg.MessageIDKey != "laravel-kafka::message-id" {
 		t.Errorf("got message id key %q", cfg.MessageIDKey)

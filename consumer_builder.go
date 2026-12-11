@@ -242,8 +242,9 @@ func (b *ConsumerBuilder) WithMiddleware(middleware ...Middleware) *ConsumerBuil
 	return b.change(func(cfg *consumerConfig) { cfg.middleware = append(cfg.middleware, middleware...) })
 }
 
-// WithAutoCommit sets whether the offset of each message is committed once
-// it is handled, instead of the connection's setting. Without auto commit,
+// WithAutoCommit sets whether the offset of each message is stored once it
+// is handled and committed in the background by librdkafka, instead of the
+// connection's setting. Without auto commit,
 // the handler commits offsets with [Consumer.Commit] and its variants.
 func (b *ConsumerBuilder) WithAutoCommit(autoCommit bool) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.autoCommit = autoCommit })
@@ -294,14 +295,14 @@ func (b *ConsumerBuilder) RetryFailedMessagesWhen(times int, when func(err error
 	})
 }
 
-// BeforeConsuming adds a function that runs before the consumer reads each
-// message.
+// BeforeConsuming adds a function that runs before each iteration of the
+// consume loop, whether it receives a message or not.
 func (b *ConsumerBuilder) BeforeConsuming(callback func(ctx context.Context, consumer *Consumer)) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.before = append(cfg.before, callback) })
 }
 
-// AfterConsuming adds a function that runs after the consumer reads each
-// message.
+// AfterConsuming adds a function that runs after each iteration of the
+// consume loop, whether it received a message or not.
 func (b *ConsumerBuilder) AfterConsuming(callback func(ctx context.Context, consumer *Consumer)) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.after = append(cfg.after, callback) })
 }

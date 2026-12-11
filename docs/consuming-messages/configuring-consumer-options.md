@@ -22,24 +22,37 @@ consumer := kafka.NewConsumer().Subscribe("topic").WithDLQ()
 consumer = kafka.NewConsumer().Subscribe("topic").WithDLQTopic("your-dlq-topic-name")
 ```
 
-When your message is sent to the dead letter queue, we will add three header keys containing information about what happened to that message:
+Messages are published to the dead letter queue with their original payload, key and headers, and with headers describing where they came from and why they failed. They are the headers of the PHP package, so dead letters of Go and PHP consumers can be read the same way, and their names are available as constants of the `kafka` package:
 
-- `kafka_throwable_message`: The error message
-- `kafka_throwable_code`: The librdkafka error code of the error, or `0` for other errors
-- `kafka_throwable_class_name`: The type of the error, such as `*orders.ProcessingError`
+| Header | Constant | Value |
+| --- | --- | --- |
+| `laravel-kafka::original-topic` | `DLQHeaderOriginalTopic` | The topic the message was consumed from. |
+| `laravel-kafka::original-partition` | `DLQHeaderOriginalPartition` | The partition the message was consumed from. |
+| `laravel-kafka::original-offset` | `DLQHeaderOriginalOffset` | The offset of the message in that partition. |
+| `laravel-kafka::original-timestamp` | `DLQHeaderOriginalTimestamp` | The Kafka timestamp of the message, in milliseconds since the Unix epoch, when it has one. |
+| `laravel-kafka::consumer-group` | `DLQHeaderConsumerGroup` | The group of the consumer, when it has one. |
+| `laravel-kafka::attempts` | `DLQHeaderAttempts` | How many times the handler received the message, counting the first one. |
+| `laravel-kafka::failed-at` | `DLQHeaderFailedAt` | When the message was sent to the dead letter queue, in milliseconds since the Unix epoch. |
+| `laravel-kafka::exception-class` | `DLQHeaderErrorType` | The type of the error, such as `*orders.ProcessingError`. For a wrapped error, it is the type of the innermost one. |
+| `laravel-kafka::exception-message` | `DLQHeaderErrorMessage` | The message of the error, cut to its first 4 KB, so a long message (such as a database error holding a whole query) can't make the dead letter too large to publish. |
+| `laravel-kafka::exception-code` | `DLQHeaderErrorCode` | The librdkafka error code of the error, or `0` for other errors. |
+
+Header values are strings, so the numbers are sent as strings. A consumer of the dead letter queue can read them to find, or to reprocess, the original message:
+
+```go
+topic := message.Headers[kafka.DLQHeaderOriginalTopic]
+offset, err := strconv.ParseInt(message.Headers[kafka.DLQHeaderOriginalOffset], 10, 64)
+```
+
+Faked consumers dispatch the `kafka.MessageSentToDLQ` event with the same headers, in its `Headers` field.
 
 #### Adding context metadata to dead letter queue
 
-Sometimes you need additional information (context) in dead letter queue messages. To enrich the headers of a DLQ message with custom metadata (e.g. IDs, correlation keys, retry info), return an error that implements the `kafka.DLQHeaders` interface, which has a `DLQHeaders() map[string]string` method. The error is found even when it is wrapped, with `fmt.Errorf` and `%w` for instance.
+Sometimes you need additional information (context) in dead letter queue messages. To add custom headers to them, such as ids or correlation keys, return an error that implements the `kafka.DLQHeaders` interface, which has a `DLQHeaders() map[string]string` method. The error is found even when it is wrapped, with `fmt.Errorf` and `%w` for instance. The headers of the dead letter are, in order:
 
-The consumer will merge into the message headers:
-
-- Original message headers (if any)
-- Error headers as defined above:
-  - `kafka_throwable_message`
-  - `kafka_throwable_code`
-  - `kafka_throwable_class_name`
-- The headers of any `kafka.DLQHeaders` error.
+- The headers of the original message.
+- The headers of the error, which overwrite original headers with the same name.
+- The headers listed above, which the error can't overwrite.
 
 Example custom error:
 
@@ -55,9 +68,8 @@ func (e OrderProcessingError) Error() string {
 
 func (e OrderProcessingError) DLQHeaders() map[string]string {
 	return map[string]string{
-		"x-order-id":    e.OrderID,
-		"x-user-id":     e.UserID,
-		"x-retry-count": "3",
+		"x-order-id": e.OrderID,
+		"x-user-id":  e.UserID,
 	}
 }
 ```
@@ -85,21 +97,10 @@ if err != nil {
 return consumer.Consume(ctx)
 ```
 
-Resulting DLQ headers (example):
-
-```go
-map[string]string{
-	"kafka_throwable_message":    "Order processing failed",
-	"kafka_throwable_code":       "0",
-	"kafka_throwable_class_name": "consumers.OrderProcessingError",
-	"x-order-id":                 "42",
-	"x-user-id":                  "7",
-	"x-retry-count":              "3",
-}
-```
+The dead letter then has the `x-order-id` and `x-user-id` headers, next to the ones listed above.
 
 <x-docs.tip title="Hot tip!">
-Headers with an empty name are ignored. Any headers on the original message are preserved unless overwritten.
+Headers with an empty name are ignored.
 </x-docs.tip>
 
 ### Commit modes: Auto vs Manual

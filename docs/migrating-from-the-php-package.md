@@ -39,14 +39,14 @@ Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` become
 | `->build()->consume()` | `.Build(ctx)`, then `consumer.Consume(ctx)` |
 | `new Message(...)` | `kafka.NewMessage()` and its `With` methods |
 | `php artisan kafka:consume OrdersConsumer` | `laravel kafka:consume orders` |
-| `php artisan kafka:restart-consumers` | `laravel kafka:restart-consumers` |
+| `php artisan kafka:restart` (`kafka:restart-consumers` before v3) | `laravel kafka:restart` |
 | `php artisan make:kafka-consumer OrdersConsumer` | `laravel make:kafka-consumer Orders` |
 | `Kafka::fake()` | `kafkatest.New(t, client)` |
 | `Kafka::shouldReceiveMessages([...])` | `ShouldReceiveMessages(...)` on the fake |
 
 ## Configuration
 
-There is no `config/kafka.php` file. The package reads the same environment variables into a `default` connection, and the functions given to `kafka.New` change the settings in code, as an application changes Laravel's configuration in `Configure`. The keys of the configuration file map to fields of `kafka.Config` and `kafka.ConnectionConfig`:
+There is no `config/kafka.php` file. The package reads the same environment variables into a `default` connection (the PHP package renamed `MESSAGE_ID_KEY` and `KAFKA_MECHANISMS` to `KAFKA_MESSAGE_ID_KEY` and `KAFKA_MECHANISM`, so rename them if your application still sets the old ones), and the functions given to `kafka.New` change the settings in code, as an application changes Laravel's configuration in `Configure`. The keys of the configuration file map to fields of `kafka.Config` and `kafka.ConnectionConfig`:
 
 | `config/kafka.php` | Go |
 | --- | --- |
@@ -58,7 +58,7 @@ There is no `config/kafka.php` file. The package reads the same environment vari
 | `connections.*.producer.serializer`, `options` | `Producer.Serializer`, an instance, and `Producer.Options` |
 | `connections.*.consumer.group_id`, `auto_commit`, `timeout_ms` | `Consumer.GroupID`, `Consumer.AutoCommit`, `Consumer.Timeout` |
 | `connections.*.consumer.deserializer`, `options` | `Consumer.Deserializer`, an instance, and `Consumer.Options` |
-| `cache_driver` | none, the restart signal uses the default cache store |
+| `cache_store` | `Config.CacheStore`, the default cache store unless set |
 | `message_id_key` | `Config.MessageIDKey` |
 
 The configuration is checked when the application starts, so a connection without brokers, or a default connection that doesn't exist, stops the application before it serves a request, instead of failing on the first message.
@@ -111,6 +111,8 @@ func(ctx context.Context, message *kafka.ConsumerMessage, next kafka.Next) error
 
 Failed messages are reported through the application's error handler, which logs them, and retries are logged as warnings. There is no `Logger` contract: configure what is logged, and where, with the application's log channels and `slog` handlers.
 
+Messages sent to the dead letter queue carry the same headers as in the PHP package, so dead letters of Go and PHP consumers can be read the same way. The constants of `Junges\Kafka\Consumers\DeadLetterHeaders` become constants of the `kafka` package, such as `kafka.DLQHeaderOriginalTopic` for `ORIGINAL_TOPIC`, and the exception headers are named after errors, so `EXCEPTION_CLASS` becomes `kafka.DLQHeaderErrorType`. The class of the exception is the type of the error, and its code the librdkafka error code. An error adds headers of its own by implementing the `kafka.DLQHeaders` interface, as PHP exceptions implement `ContextAware`. See [configuring a dead letter queue](/consuming-messages/configuring-consumer-options#configuring-a-dead-letter-queue).
+
 ## Committing offsets
 
 `commit()` becomes `Commit(ctx)`, `CommitMessage(ctx, message)` and `CommitOffsets(ctx, offsets)`. There is no `commitAsync()`, because confluent-kafka-go only commits synchronously. A custom committer implements `kafka.Committer`, and `CreateCommitterUsing` takes the function that creates it from the librdkafka consumer.
@@ -124,6 +126,8 @@ published.AssertPublishedOn("orders", kafkatest.Like(expected), func(m *kafka.Me
 	return m.Partition() == kafka.PartitionAny
 })
 ```
+
+As in the PHP package, the messages faked consumers send to the dead letter queue are recorded as published, with the body of the consumed message, so `AssertPublishedOn("orders-dlq")` sees them.
 
 ## Events
 

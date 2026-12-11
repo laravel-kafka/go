@@ -29,7 +29,7 @@ func Options() laravel.Options {
 }
 ```
 
-The package works with its default configuration, reading the brokers and credentials from environment variables such as `KAFKA_BROKERS`. It adds the `kafka:consume`, `kafka:consumers`, `kafka:restart-consumers` and `make:kafka-consumer` commands to your application, and a `kafka:flush` tick that delivers the queued messages every second while your server, queue workers and consumers run.
+The package works with its default configuration, reading the brokers and credentials from environment variables such as `KAFKA_BROKERS`. It adds the `kafka:consume`, `kafka:consumers`, `kafka:restart` and `make:kafka-consumer` commands to your application, and a `kafka:flush` tick that delivers the queued messages every second while your server, queue workers and consumers run.
 
 ## Configuration
 
@@ -42,13 +42,14 @@ There is no configuration file to publish. `kafka.New` reads the package's `kafk
 | `KAFKA_SECURITY_PROTOCOL` | `SecurityProtocol` | `PLAINTEXT` |
 | `KAFKA_USERNAME` | `SASL.Username`. SASL is used when it is set. | |
 | `KAFKA_PASSWORD` | `SASL.Password` | |
-| `KAFKA_MECHANISMS` | `SASL.Mechanism` | `PLAIN` |
+| `KAFKA_MECHANISM` | `SASL.Mechanism` | `PLAIN` |
 | `KAFKA_COMPRESSION_TYPE` | `Producer.Options["compression.codec"]` | `snappy` |
 | `KAFKA_CONSUMER_GROUP_ID` | `Consumer.GroupID` | the slug of `APP_NAME` |
 | `KAFKA_AUTO_COMMIT` | `Consumer.AutoCommit` | `true` |
 | `KAFKA_CONSUMER_DEFAULT_TIMEOUT` | `Consumer.Timeout`, in milliseconds | `2000` |
 | `KAFKA_OFFSET_RESET` | `Consumer.Options["auto.offset.reset"]` | `latest` |
-| `MESSAGE_ID_KEY` | `MessageIDKey`, the header holding the id of each message | `laravel-kafka::message-id` |
+| `KAFKA_MESSAGE_ID_KEY` | `MessageIDKey`, the header holding the id of each message | `laravel-kafka::message-id` |
+| `KAFKA_CACHE_STORE` | `CacheStore`, the cache store keeping the signals of `kafka:restart` | the default cache store |
 
 The default consumer group is named after your application, so applications consuming from the same cluster don't join each other's group by accident.
 
@@ -116,8 +117,8 @@ kafka.Config{
 				// The consumer group of the consumers that don't name one.
 				GroupID: "your-app-name",
 
-				// Whether consumers commit offsets automatically after
-				// handling each message.
+				// Whether consumers store the offset of each message once
+				// it is handled, for librdkafka to commit in the background.
 				AutoCommit: true,
 
 				// How long a consumer waits for a message before polling
@@ -138,6 +139,10 @@ kafka.Config{
 
 	// The header holding the id of each message.
 	MessageIDKey: "laravel-kafka::message-id",
+
+	// The cache store keeping the signals of kafka:restart. The default
+	// cache store of the application when empty.
+	CacheStore: "",
 
 	// The consumers kafka:consume runs by name.
 	Consumers: nil,

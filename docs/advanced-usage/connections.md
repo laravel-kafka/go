@@ -60,7 +60,7 @@ consumer, err := kafka.Use("analytics").Consumer("page-views").
 | `Producer.FlushRetrySleep` | How long to wait between flush attempts. |
 | `Producer.TransactionTimeout` | How long to wait for Kafka when initializing, committing or aborting a transaction. Defaults to 30 seconds. |
 | `Consumer.GroupID` | The default consumer group id. |
-| `Consumer.AutoCommit` | Whether consumers commit offsets automatically after handling each message. |
+| `Consumer.AutoCommit` | Whether consumers store the offset of each message once it is handled, for librdkafka to commit in the background. |
 | `Consumer.Timeout` | How long the consumer waits for a message before polling again. |
 | `Consumer.Options` | librdkafka options applied only to consumers. |
 | `Consumer.Deserializer` | The deserializer of the consumed messages. A `kafka.JSONDeserializer` when nil. |

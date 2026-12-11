@@ -73,7 +73,7 @@ Every consumer event has a `Consumer` field, the `*kafka.Consumer` that dispatch
 | --- | --- |
 | `kafka.StopRequested` | It was asked to stop through [`StopConsuming()`](/advanced-usage/stopping-a-consumer). |
 | `kafka.StopSignal` | The context given to `Consume` ended, as it does when `kafka:consume` receives `SIGINT` or `SIGTERM`, see [graceful shutdown](/advanced-usage/graceful-shutdown). |
-| `kafka.StopRestart` | Consumers were asked to restart through the [`kafka:restart-consumers`](/advanced-usage/running-consumers-in-production#restarting-consumers-after-deployments) command. |
+| `kafka.StopRestart` | Consumers were asked to restart through the [`kafka:restart`](/advanced-usage/running-consumers-in-production#restarting-consumers-after-deployments) command. |
 | `kafka.StopEmpty` | There were no messages left in its partitions, with [`StopWhenEmpty()`](/advanced-usage/stop-consumer-after-last-message). |
 | `kafka.StopMessageLimit` | It handled the number of messages given to `StopAfterMessages()`. |
 | `kafka.StopTimeLimit` | It ran for the time given to `StopAfter()`. |

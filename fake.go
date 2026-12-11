@@ -95,3 +95,31 @@ func fakePayload(message *ConsumerMessage) []byte {
 
 	return payload
 }
+
+// recordFakeDLQ records a message a faked consumer sends to the dead letter
+// queue as published, so the assertions of the fake see it like the messages
+// the application publishes. It carries the body, key and headers of the
+// consumed message, with the dead letter headers. Like the dead letter queue
+// producer of a real consumer, it is never transactional, so it is recorded
+// on a connection with a transactional.id outside of a transaction too.
+func (c *Consumer) recordFakeDLQ(message *ConsumerMessage, headers map[string]string) {
+	state := c.kafka.fake.Load()
+	if state == nil {
+		return
+	}
+
+	var body any = message.Body
+	if body == nil && len(message.Payload) > 0 {
+		body = message.Payload
+	}
+	dead := NewMessage().
+		OnTopic(c.config.dlq).
+		WithKey(message.Key).
+		WithBody(body).
+		WithHeaders(headers)
+	if id, ok := headers[c.config.idKey]; ok {
+		dead.WithID(id)
+	}
+
+	state.Record(dead)
+}

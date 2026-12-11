@@ -7,7 +7,7 @@ If you want to test that your consumers are working correctly, you can mock and 
 
 You just need to tell the fake which messages the consumer should receive, with the `ShouldReceiveMessages` method, and then start your consumer. The fake runs every given message through the consumer and stops after the last one, so you can perform whatever assertions you want to.
 
-For example, let's say you want to test that a blog post is published after consuming a `post-published` message:
+For example, let's say you want to test that a blog post is marked as published after consuming a `post-published` message:
 
 ```go
 func TestPostIsMarkedAsPublished(t *testing.T) {
@@ -17,14 +17,14 @@ func TestPostIsMarkedAsPublished(t *testing.T) {
 	// First, install the fake, and tell it which messages the consumer should receive:
 	kafkatest.New(t, client).ShouldReceiveMessages(
 		&kafka.ConsumerMessage{
-			Topic: "mark-post-as-published-topic",
+			Topic: "post-published",
 			Body:  map[string]any{"post_id": post.ID},
 		},
 	)
 
 	// Now, build your consumer and start consuming messages. It consumes only the
 	// messages given to ShouldReceiveMessages:
-	consumer, err := kafka.NewConsumer("mark-post-as-published-topic").
+	consumer, err := kafka.NewConsumer("post-published").
 		WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
 			_, err := db.Table("posts").
 				WhereEq("id", message.Body.(map[string]any)["post_id"]).
@@ -49,13 +49,12 @@ Only the topic and the body of the messages are usually relevant. The partition 
 
 ### Failed messages
 
-Faked consumers handle failed messages like real ones: they are [retried](/consuming-messages/handling-failed-messages), with the attempt number in the `Attempts` field of the message, the failure callback is called, and the message is then sent to the dead letter queue, skipped, or stops the consumer with a `*kafka.StoppedOnFailureError`. Instead of publishing messages to the dead letter queue, faked consumers only dispatch the `kafka.MessageSentToDLQ` event, so you can assert that a message was sent to it with the event fake:
+Faked consumers handle failed messages like real ones: they are [retried](/consuming-messages/handling-failed-messages), with the attempt number in the `Attempts` field of the message, the failure callback is called, and the message is then sent to the dead letter queue, skipped, or stops the consumer with a `*kafka.StoppedOnFailureError`. Messages sent to the dead letter queue are recorded like any published message, with the `Body` of the consumed message (not serialized), its key and headers, and the [headers describing the failure](/consuming-messages/configuring-consumer-options#configuring-a-dead-letter-queue). You can assert them like the messages your code publishes:
 
 ```go
 func TestInvalidOrdersGoToTheDeadLetterQueue(t *testing.T) {
 	client := tests.New(t)
-	dispatched := eventtest.New(client, eventtest.Only(kafka.MessageSentToDLQ{}))
-	kafkatest.New(t, client).ShouldReceiveMessages(
+	published := kafkatest.New(t, client).ShouldReceiveMessages(
 		&kafka.ConsumerMessage{Topic: "orders", Body: map[string]any{"id": "not a number"}},
 	)
 
@@ -67,9 +66,15 @@ func TestInvalidOrdersGoToTheDeadLetterQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dispatched.AssertDispatched[kafka.MessageSentToDLQ]()
+	published.AssertPublishedOn("orders-dlq", func(message *kafka.Message) bool {
+		header, _ := message.Header(kafka.DLQHeaderOriginalTopic)
+
+		return header == "orders"
+	})
 }
 ```
+
+Like the dead letter queue producer of a real consumer, recording a dead letter never requires a transaction, so faked consumers on a connection with a `transactional.id` record their dead letters too. The `kafka.MessageSentToDLQ` event is dispatched as well, so tests asserting it with the event fake keep working. Since dead letters count as published messages, `AssertNothingPublished` and `AssertPublishedTimes` see them: a test of a consumer with a dead letter queue that only cares about another topic should use `AssertNothingPublishedOn` or `AssertPublishedOnTimes` with that topic.
 
 ### Testing consumer definitions
 

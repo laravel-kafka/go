@@ -15,7 +15,7 @@ kafka.New(func(cfg *kafka.Config, env *config.Env) {
 		builder.
 			WithOption("statistics.interval.ms", 10000).
 			BeforeConsuming(func(ctx context.Context, consumer *kafka.Consumer) {
-				// Runs before each message is consumed, by every consumer
+				// Runs before each iteration of the consume loop, in every consumer
 			})
 	})
 }),

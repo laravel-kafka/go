@@ -5,12 +5,12 @@ weight: 3
 
 SASL allows your producers and your consumers to authenticate to your Kafka cluster, which verifies their identity. It's also a secure way to enable your clients to endorse an identity.
 
-SASL is configured per [connection](/advanced-usage/connections). The `default` connection reads it from the `KAFKA_USERNAME`, `KAFKA_PASSWORD` and `KAFKA_MECHANISMS` environment variables. It is used by the producer and by every consumer of the connection when it is set. The security protocol then becomes `SASL_SSL` when it is `SSL` or `SASL_SSL`, and `SASL_PLAINTEXT` otherwise, so setting credentials never removes the encryption of a connection:
+SASL is configured per [connection](/advanced-usage/connections). The `default` connection reads it from the `KAFKA_USERNAME`, `KAFKA_PASSWORD` and `KAFKA_MECHANISM` environment variables. It is used by the producer and by every consumer of the connection when it is set. The security protocol then becomes `SASL_SSL` when it is `SSL` or `SASL_SSL`, and `SASL_PLAINTEXT` otherwise, so setting credentials never removes the encryption of a connection:
 
 ```shell
 KAFKA_BROKERS=kafka-1:9092,kafka-2:9092
 KAFKA_SECURITY_PROTOCOL=SASL_SSL
-KAFKA_MECHANISMS=SCRAM-SHA-512
+KAFKA_MECHANISM=SCRAM-SHA-512
 KAFKA_USERNAME=my-app
 KAFKA_PASSWORD=secret
 ```
