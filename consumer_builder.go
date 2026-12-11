@@ -242,8 +242,9 @@ func (b *ConsumerBuilder) WithMiddleware(middleware ...Middleware) *ConsumerBuil
 	return b.change(func(cfg *consumerConfig) { cfg.middleware = append(cfg.middleware, middleware...) })
 }
 
-// WithAutoCommit sets whether the offset of each message is committed once
-// it is handled, instead of the connection's setting. Without auto commit,
+// WithAutoCommit sets whether the offset of each message is stored once it
+// is handled and committed in the background by librdkafka, instead of the
+// connection's setting. Without auto commit,
 // the handler commits offsets with [Consumer.Commit] and its variants.
 func (b *ConsumerBuilder) WithAutoCommit(autoCommit bool) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.autoCommit = autoCommit })

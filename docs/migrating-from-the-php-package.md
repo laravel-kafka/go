@@ -46,7 +46,7 @@ Methods are written in Go's style: `withKey` becomes `WithKey`, `withDlq` become
 
 ## Configuration
 
-There is no `config/kafka.php` file. The package reads the same environment variables into a `default` connection, and the functions given to `kafka.New` change the settings in code, as an application changes Laravel's configuration in `Configure`. The keys of the configuration file map to fields of `kafka.Config` and `kafka.ConnectionConfig`:
+There is no `config/kafka.php` file. The package reads the same environment variables into a `default` connection (the PHP package renamed `MESSAGE_ID_KEY` and `KAFKA_MECHANISMS` to `KAFKA_MESSAGE_ID_KEY` and `KAFKA_MECHANISM`, so rename them if your application still sets the old ones), and the functions given to `kafka.New` change the settings in code, as an application changes Laravel's configuration in `Configure`. The keys of the configuration file map to fields of `kafka.Config` and `kafka.ConnectionConfig`:
 
 | `config/kafka.php` | Go |
 | --- | --- |
@@ -58,7 +58,7 @@ There is no `config/kafka.php` file. The package reads the same environment vari
 | `connections.*.producer.serializer`, `options` | `Producer.Serializer`, an instance, and `Producer.Options` |
 | `connections.*.consumer.group_id`, `auto_commit`, `timeout_ms` | `Consumer.GroupID`, `Consumer.AutoCommit`, `Consumer.Timeout` |
 | `connections.*.consumer.deserializer`, `options` | `Consumer.Deserializer`, an instance, and `Consumer.Options` |
-| `cache_driver` | none, the restart signal uses the default cache store |
+| `cache_store` | `Config.CacheStore`, the default cache store unless set |
 | `message_id_key` | `Config.MessageIDKey` |
 
 The configuration is checked when the application starts, so a connection without brokers, or a default connection that doesn't exist, stops the application before it serves a request, instead of failing on the first message.

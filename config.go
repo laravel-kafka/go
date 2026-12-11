@@ -26,8 +26,14 @@ type Config struct {
 	// more in the functions given to [New].
 	Connections map[string]ConnectionConfig
 	// MessageIDKey is the header holding the id of each message.
-	// MESSAGE_ID_KEY sets it, and it is "laravel-kafka::message-id" unless set.
+	// KAFKA_MESSAGE_ID_KEY sets it, and it is "laravel-kafka::message-id"
+	// unless set.
 	MessageIDKey string
+	// CacheStore names the cache store keeping the signals of
+	// kafka:restart-consumers, such as "database" or "redis". KAFKA_CACHE_STORE
+	// sets it, and the application's default cache store is used when it is
+	// empty. Every server running consumers must share the store.
+	CacheStore string
 	// Consumers are the consumers kafka:consume runs by name.
 	Consumers []Definition
 	// ConsumerMiddleware are the middleware every consumer's messages go
@@ -51,7 +57,7 @@ type ConnectionConfig struct {
 	// otherwise.
 	SecurityProtocol string
 	// SASL authenticates the connection, when set. KAFKA_USERNAME,
-	// KAFKA_PASSWORD and KAFKA_MECHANISMS set it for the default connection.
+	// KAFKA_PASSWORD and KAFKA_MECHANISM set it for the default connection.
 	SASL *SASL
 	// Options are librdkafka options applied to producers and consumers, such
 	// as "debug". See
@@ -134,7 +140,8 @@ type ConsumerConfig struct {
 	// the slug of APP_NAME unless set, so applications consuming from the same
 	// cluster don't join each other's group by accident.
 	GroupID string
-	// AutoCommit commits the offset of each message once it is handled.
+	// AutoCommit stores the offset of each message once it is handled, and
+	// librdkafka commits the stored offsets in the background.
 	// KAFKA_AUTO_COMMIT sets it for the default connection, and it is on
 	// unless set.
 	AutoCommit bool
@@ -161,7 +168,7 @@ func configFromEnv(env *config.Env, appName string) Config {
 	var sasl *SASL
 	if username := env.String("KAFKA_USERNAME", ""); username != "" {
 		sasl = &SASL{
-			Mechanism: env.String("KAFKA_MECHANISMS", "PLAIN"),
+			Mechanism: env.String("KAFKA_MECHANISM", "PLAIN"),
 			Username:  username,
 			Password:  env.String("KAFKA_PASSWORD", ""),
 		}
@@ -194,7 +201,8 @@ func configFromEnv(env *config.Env, appName string) Config {
 				},
 			},
 		},
-		MessageIDKey: env.String("MESSAGE_ID_KEY", "laravel-kafka::message-id"),
+		MessageIDKey: env.String("KAFKA_MESSAGE_ID_KEY", "laravel-kafka::message-id"),
+		CacheStore:   env.String("KAFKA_CACHE_STORE", ""),
 	}
 }
 
@@ -241,7 +249,7 @@ func (cfg *Config) validate() error {
 		}
 	}
 	if cfg.MessageIDKey == "" {
-		errs = append(errs, errors.New("the Kafka message id key is empty: set MESSAGE_ID_KEY, or leave it unset"))
+		errs = append(errs, errors.New("the Kafka message id key is empty: set KAFKA_MESSAGE_ID_KEY, or leave it unset"))
 	}
 
 	return errors.Join(errs...)

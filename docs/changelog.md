@@ -29,6 +29,10 @@ Initializing, committing and aborting transactions now wait for Kafka for up to 
 
 The new `kafka.Transaction`, `kafka.TransactionWithAttempts` and `kafka.Lag` functions run on the default connection, like `kafka.Publish` and `kafka.PublishSync`, so `kafka.Transaction(ctx, fn)` is the same as `kafka.Use("").Transaction(ctx, fn)`, and `kafka.Lag(ctx, "orders-group", "orders")` the same as `kafka.Use("").Lag(ctx, "orders-group", "orders")`.
 
+The `MESSAGE_ID_KEY` and `KAFKA_MECHANISMS` environment variables are renamed to `KAFKA_MESSAGE_ID_KEY` and `KAFKA_MECHANISM`, like in the PHP package, so every variable of the package starts with `KAFKA_` and the name of the mechanism matches the `SASL.Mechanism` field it sets. The old names are no longer read. Rename them in your environment: an unrenamed `MESSAGE_ID_KEY` doesn't stop the application, it silently moves the ids of the messages you publish to the default `laravel-kafka::message-id` header, so consumers reading the old header no longer find them.
+
+The new `Config.CacheStore` field, read from `KAFKA_CACHE_STORE`, names the cache store keeping the signals of `kafka:restart-consumers` and `kafka.RestartConsumers`, like the `cache_store` key of the PHP package. It is empty unless set, which keeps the default cache store of the application, so an application whose default store is `memory` can keep its restart signals in `database` or `redis`. A store the application doesn't have makes the command and `RestartConsumers` return an error naming it, and consumers warn that they can't read the restart signal.
+
 ## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.

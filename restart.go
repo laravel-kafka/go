@@ -39,15 +39,19 @@ func restartKey(consumer string) string {
 // RestartConsumers asks every running consumer, or the ones with the given
 // names, to stop once they finish the message they handle, so a process
 // manager starts them again with the new code. It stores the signal in the
-// application's default cache store, so use a store every server shares,
-// such as database or redis.
+// cache store named by [Config.CacheStore], or the application's default
+// cache store, so use a store every server shares, such as database or redis.
 func RestartConsumers(ctx context.Context, consumers ...string) error {
+	store, _, err := restartCache(ctx)
+	if err != nil {
+		return err
+	}
 	now := date.Now(ctx).UnixNano()
 	if len(consumers) == 0 {
-		return cache.Put(ctx, restartKey(""), now, restartSignalLifetime)
+		return store.Put(ctx, restartKey(""), now, restartSignalLifetime)
 	}
 	for _, consumer := range consumers {
-		if err := cache.Put(ctx, restartKey(consumer), now, restartSignalLifetime); err != nil {
+		if err := store.Put(ctx, restartKey(consumer), now, restartSignalLifetime); err != nil {
 			return err
 		}
 	}
@@ -55,10 +59,32 @@ func RestartConsumers(ctx context.Context, consumers ...string) error {
 	return nil
 }
 
+// restartCache returns the cache keeping the restart signals, and the name of
+// its store: the store [Config.CacheStore] names, or the application's
+// default store when it is empty. It returns an error when the application
+// has no store with that name, or the store can't be opened.
+func restartCache(ctx context.Context) (c *cache.Cache, name string, err error) {
+	name = From(ctx).config.CacheStore
+	if name == "" {
+		return cache.From(ctx), config.From(ctx).Cache.Store, nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			c, err = nil, fmt.Errorf("the Kafka cache store %q can't be used: %v; set KAFKA_CACHE_STORE to a configured cache store, or leave it unset for the default store", name, r)
+		}
+	}()
+
+	return cache.Use(name).Resolve(ctx), name, nil
+}
+
 // lastRestart returns the last time every consumer, or the consumers named
 // name, were asked to restart.
 func lastRestart(ctx context.Context, name string) (int64, error) {
-	restarts, err := cache.Many[int64](ctx, restartKey(""), restartKey(name))
+	store, _, err := restartCache(ctx)
+	if err != nil {
+		return 0, err
+	}
+	restarts, err := store.Many[int64](ctx, restartKey(""), restartKey(name))
 	if err != nil {
 		return 0, err
 	}
@@ -116,11 +142,15 @@ func (*restartConsumersCommand) Arguments() []laravel.Argument {
 }
 
 func (*restartConsumersCommand) Run(ctx context.Context, c *console.Console) error {
-	switch cache.From(ctx).Store().(type) {
+	store, name, err := restartCache(ctx)
+	if err != nil {
+		return err
+	}
+	switch store.Store().(type) {
 	case cache.DiscardStore, *cache.DiscardStore:
-		return fmt.Errorf("cache store `%s` keeps nothing, so no consumer would see this; set `CACHE_STORE` to a shared store, such as `database`", config.From(ctx).Cache.Store)
+		return fmt.Errorf("cache store `%s` keeps nothing, so no consumer would see this; set `KAFKA_CACHE_STORE` to a shared store, such as `database`", name)
 	case *cache.MemoryStore:
-		c.Warnf("Cache store `%s` only reaches this process. Set `CACHE_STORE` to a shared store, such as `database`.", config.From(ctx).Cache.Store)
+		c.Warnf("Cache store `%s` only reaches this process. Set `KAFKA_CACHE_STORE` to a shared store, such as `database`.", name)
 	}
 
 	if err := RestartConsumers(ctx, c.Args...); err != nil {

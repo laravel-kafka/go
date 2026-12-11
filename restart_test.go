@@ -2,6 +2,7 @@ package kafka_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,4 +63,38 @@ func TestTheRestartSignalNeedsACacheThatKeepsIt(t *testing.T) {
 	client := newApp(t, nil, laraveltest.Env(map[string]string{"CACHE_STORE": "discard"}))
 
 	client.Command("kafka:restart-consumers").AssertFailed().AssertErrorOutputContains("keeps nothing, so no consumer would see this")
+}
+
+func TestTheRestartSignalUsesTheKafkaCacheStore(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, func(cfg *kafka.Config) {
+		cfg.CacheStore = "discard"
+	}, memoryCache())
+
+	client.Command("kafka:restart-consumers").AssertFailed().AssertErrorOutputContains("cache store `discard` keeps nothing")
+}
+
+func TestTheRestartSignalIsStoredInTheKafkaCacheStore(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, func(cfg *kafka.Config) {
+		cfg.CacheStore = "memory"
+	}, laraveltest.Env(map[string]string{"CACHE_STORE": "discard"}))
+
+	client.Command("kafka:restart-consumers").AssertSuccessful().AssertErrorOutputContains("Cache store `memory` only reaches this process.")
+
+	if _, ok, err := cache.Use("memory").Get[int64](client.Context(), "laravel-kafka:consumer:restart"); !ok || err != nil {
+		t.Errorf("the restart signal isn't in the memory store: %v", err)
+	}
+}
+
+func TestAnUnknownKafkaCacheStoreFailsTheRestartCommand(t *testing.T) {
+	t.Parallel()
+	client := newApp(t, func(cfg *kafka.Config) {
+		cfg.CacheStore = "nowhere"
+	}, memoryCache())
+
+	client.Command("kafka:restart-consumers").AssertFailed().AssertErrorOutputContains(`the Kafka cache store "nowhere" can't be used`)
+	if err := kafka.RestartConsumers(client.Context()); err == nil || !strings.Contains(err.Error(), "KAFKA_CACHE_STORE") {
+		t.Errorf("got %v", err)
+	}
 }

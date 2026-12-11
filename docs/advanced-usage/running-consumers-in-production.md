@@ -102,7 +102,7 @@ To restart only some consumers, pass their names, as `kafka:consumers` lists the
 ./app kafka:restart-consumers store-order send-receipt
 ```
 
-The command stores the restart time in your application's default cache store, and consumers check it every second, so every consumer must share that store. Use a store every server reaches, such as `database` or `redis`. The default store, `memory`, only reaches the process running the command, so the command warns when you use it, and it fails with the `discard` store, which keeps nothing. The cache keys are the same as the PHP package's, so the command of either package restarts the consumers of both when they share a Redis cache.
+The command stores the restart time in the cache store named by the `KAFKA_CACHE_STORE` environment variable, or the `CacheStore` field of the configuration, and in your application's default cache store when it is not set. Consumers check it every second, so every consumer must share that store. Use a store every server reaches, such as `database` or `redis`. The default store, `memory`, only reaches the process running the command, so the command warns when you use it, and it fails with the `discard` store, which keeps nothing. The cache keys are the same as the PHP package's, so the command of either package restarts the consumers of both when they share a Redis cache.
 
 ## Limiting how long consumers run
 
