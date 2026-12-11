@@ -5,6 +5,10 @@ weight: 5
 
 All notable changes to Laravel Kafka for Go are documented on this page.
 
+## Unreleased
+
+`StopAfterMessages` and `StopAfter` now make `Build` return an error naming the method and the value for a limit below 1 message or a time that isn't positive. A message limit of `0` used to stop the consumer before it handled anything, a negative one meant no limit, and a time limit of `0` or less was silently ignored. The `--max-messages` and `--max-time` options of `kafka:consume` now fail with an error naming the option and the value unless they are a whole number of at least 1, where `0` and negative values used to be ignored. The message limit and `ConsumedMessagesCount` are counted again on each call to `Consume`, in real and faked consumers, instead of from when the consumer was built, so a consumer that reached its limit stops after the same number of messages when it consumes again.
+
 ## v0.1.0 (2026-12-09)
 
 The first release of the Go port of [Laravel Kafka](https://github.com/mateusjunges/laravel-kafka). It follows the API of the PHP package v3 and the conventions of [Laravel for Go](https://laravel.com/go) 0.2, and requires Go 1.27.

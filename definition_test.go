@@ -3,6 +3,7 @@ package kafka_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -116,6 +117,36 @@ func TestTheConsumeCommandFailsForUnknownConsumers(t *testing.T) {
 	client := newApp(t, nil)
 
 	client.Command("kafka:consume missing").AssertFailed().AssertErrorOutputContains("consumer `missing` isn't defined")
+}
+
+func TestTheConsumeCommandFailsForLimitsBelowOne(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ option, value string }{
+		{"max-messages", "0"},
+		{"max-messages", "-1"},
+		{"max-messages", "abc"},
+		{"max-messages", "2abc"},
+		{"max-messages", ""},
+		{"max-time", "0"},
+		{"max-time", "1.5"},
+	} {
+		t.Run(test.option+"="+test.value, func(t *testing.T) {
+			t.Parallel()
+			store := &StoreOrder{}
+			client := newApp(t, func(cfg *kafka.Config) {
+				cfg.Consumers = []kafka.Definition{store}
+			})
+
+			client.Command(fmt.Sprintf("kafka:consume store-order --%s=%s", test.option, test.value)).
+				AssertFailed().
+				AssertErrorOutputContains(fmt.Sprintf("the `--%s` option must be a whole number of at least 1, `%s` given", test.option, test.value))
+
+			if len(store.orders) != 0 {
+				t.Errorf("handled %v", store.orders)
+			}
+		})
+	}
 }
 
 func TestTheConsumersCommandListsTheDefinitions(t *testing.T) {

@@ -171,14 +171,28 @@ func (b *ConsumerBuilder) UsingCommitter(committer func(client *ckafka.Consumer)
 }
 
 // StopAfterMessages stops consuming after handling the given number of
-// messages.
+// messages, counted again on each call to [Consumer.Consume]. Build returns an
+// error when the number is below 1.
 func (b *ConsumerBuilder) StopAfterMessages(messages int) *ConsumerBuilder {
-	return b.change(func(cfg *consumerConfig) { cfg.maxMessages = messages })
+	return b.change(func(cfg *consumerConfig) {
+		if messages < 1 {
+			cfg.invalid = append(cfg.invalid, fmt.Errorf("kafka: StopAfterMessages(%d): the consumer can only stop after at least 1 message", messages))
+			return
+		}
+		cfg.maxMessages = messages
+	})
 }
 
-// StopAfter stops consuming after the given time.
+// StopAfter stops consuming after the given time, counted again on each call
+// to [Consumer.Consume]. Build returns an error when the time isn't positive.
 func (b *ConsumerBuilder) StopAfter(d time.Duration) *ConsumerBuilder {
-	return b.change(func(cfg *consumerConfig) { cfg.maxTime = d })
+	return b.change(func(cfg *consumerConfig) {
+		if d <= 0 {
+			cfg.invalid = append(cfg.invalid, fmt.Errorf("kafka: StopAfter(%v): the consumer can only stop after a positive time", d))
+			return
+		}
+		cfg.maxTime = d
+	})
 }
 
 // StopWhenEmpty stops consuming once there are no messages left in the
@@ -402,9 +416,13 @@ type consumerConfig struct {
 	committer    func(client *ckafka.Consumer) Committer
 	middleware   []Middleware
 
-	maxMessages   int
-	maxTime       time.Duration
+	maxMessages   int           // 0 means no limit
+	maxTime       time.Duration // 0 means no limit
 	stopWhenEmpty bool
+
+	// invalid holds the errors of the builder methods given invalid values,
+	// returned by Build.
+	invalid []error
 
 	dlq        string
 	defaultDLQ bool
@@ -450,7 +468,6 @@ func (b *ConsumerBuilder) Build(ctx context.Context) (*Consumer, error) {
 		timeout:          conn.config.Consumer.Timeout,
 		options:          mergeOptions(conn.config.Options, conn.config.Consumer.Options),
 		deserializer:     conn.config.Consumer.Deserializer,
-		maxMessages:      -1,
 		onError:          conn.config.OnError,
 		onLog:            conn.config.OnLog,
 		onStatistics:     conn.config.OnStatistics,
@@ -476,7 +493,7 @@ func (b *ConsumerBuilder) Build(ctx context.Context) (*Consumer, error) {
 // resolve fills in the defaults that depend on other settings, and checks
 // the configuration.
 func (cfg *consumerConfig) resolve() error {
-	var errs []error
+	errs := slices.Clone(cfg.invalid)
 
 	if cfg.handler == nil {
 		cfg.handler = HandlerFunc(func(context.Context, *ConsumerMessage, *Consumer) error { return nil })

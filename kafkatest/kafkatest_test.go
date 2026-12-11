@@ -171,6 +171,40 @@ func TestFakedConsumersStopOnFailureWithoutADeadLetterQueue(t *testing.T) {
 	}
 }
 
+func TestFakedConsumersCountTheMessageLimitAgainOnEachCallToConsume(t *testing.T) {
+	client := newApp(t, &StoreOrder{})
+	kafkatest.New(t, client).ShouldReceiveMessages(
+		&kafka.ConsumerMessage{Topic: "orders", Body: "first"},
+		&kafka.ConsumerMessage{Topic: "orders", Body: "second", Offset: 1},
+	)
+
+	var handled []any
+	consumer, err := kafka.NewConsumer("orders").
+		WithHandler(func(_ context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
+			handled = append(handled, message.Body)
+
+			return nil
+		}).
+		StopAfterMessages(1).
+		Build(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := consumer.Consume(client.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Faked consumers replay their messages from the first one on each call.
+	if fmt.Sprint(handled) != "[first first]" {
+		t.Errorf("handled %v", handled)
+	}
+	if consumer.ConsumedMessagesCount() != 1 {
+		t.Errorf("counted %d messages", consumer.ConsumedMessagesCount())
+	}
+}
+
 func TestTransactionsRunTheirCallbackWhenFaked(t *testing.T) {
 	client := newApp(t, &StoreOrder{})
 	published := kafkatest.New(t, client)

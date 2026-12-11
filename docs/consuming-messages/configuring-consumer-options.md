@@ -150,6 +150,8 @@ consumer := kafka.NewConsumer("orders").StopAfterMessages(100)
 consumer = kafka.NewConsumer("orders").StopAfter(time.Hour)
 ```
 
+The number of messages must be at least 1 and the time must be positive, otherwise `Build` returns an error naming the method and the value given. The messages and the time are counted again each time `Consume` is called, as is the number returned by `ConsumedMessagesCount`.
+
 To stop once there are no messages left, see [stopping the consumer when there are no messages left](/advanced-usage/stop-consumer-after-last-message).
 
 ### Setting Kafka configuration options

@@ -91,6 +91,8 @@ func(ctx context.Context, message *kafka.ConsumerMessage, next kafka.Next) error
 
 `kafka:consume` stops the way `queue:work` does: Ctrl+C and `SIGTERM` end the command's context, and the consumer stops once it handled the current message, with the `signal` stop reason. The handler receives a context that doesn't end with the command's, so the message is handled to the end, as queue workers finish their running jobs. `Consume(ctx)` behaves the same when you run a consumer yourself. The command prints a line for each message it handles, as `queue:work` prints each job.
 
+`stopAfterSeconds(seconds)` becomes `StopAfter(duration)`. As in the PHP package, the limits must be at least 1 message and a positive time: `Build` returns an error naming the method and the value otherwise, where builder methods throw in PHP. The limits and `ConsumedMessagesCount()` are counted again on each call to `Consume`, and the `--max-messages` and `--max-time` options of `kafka:consume` fail unless they are a whole number of at least 1.
+
 `stopWhenEmpty()` stops once every assigned partition was read up to its high watermark, rather than on the first poll that times out once partitions are assigned, so a slow fetch doesn't stop the consumer early.
 
 ## Failed messages are reported

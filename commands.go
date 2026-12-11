@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,9 +15,38 @@ import (
 
 // consumeCommand runs a consumer of [Config.Consumers] by name.
 type consumeCommand struct {
-	maxMessages   int
-	maxTime       int
+	maxMessages   limitFlag
+	maxTime       limitFlag
 	stopWhenEmpty bool
+}
+
+// limitFlag is a flag holding a limit as given, so Run can tell a limit
+// that wasn't given from an invalid one.
+type limitFlag struct {
+	value string
+	set   bool
+}
+
+func (f *limitFlag) String() string { return f.value }
+
+func (f *limitFlag) Set(value string) error {
+	f.value, f.set = value, true
+
+	return nil
+}
+
+// parse returns the limit, and whether it was given. A limit given that
+// isn't a whole number of at least 1 is an error naming the option.
+func (f *limitFlag) parse(option string) (int, bool, error) {
+	if !f.set {
+		return 0, false, nil
+	}
+	limit, err := strconv.Atoi(f.value)
+	if err != nil || limit < 1 {
+		return 0, false, fmt.Errorf("the `--%s` option must be a whole number of at least 1, `%s` given", option, f.value)
+	}
+
+	return limit, true, nil
 }
 
 func (*consumeCommand) Name() string        { return "kafka:consume" }
@@ -30,8 +60,8 @@ func (*consumeCommand) Arguments() []laravel.Argument {
 }
 
 func (cmd *consumeCommand) Flags(flags *flag.FlagSet) {
-	flags.IntVar(&cmd.maxMessages, "max-messages", 0, "Stop after handling this `count` of messages")
-	flags.IntVar(&cmd.maxTime, "max-time", 0, "Stop after this many `seconds`, once the current message is handled")
+	flags.Var(&cmd.maxMessages, "max-messages", "Stop after handling this `count` of messages")
+	flags.Var(&cmd.maxTime, "max-time", "Stop after this many `seconds`, once the current message is handled")
 	flags.BoolVar(&cmd.stopWhenEmpty, "stop-when-empty", false, "Stop once there are no messages left in the assigned partitions")
 }
 
@@ -39,6 +69,15 @@ func (cmd *consumeCommand) Flags(flags *flag.FlagSet) {
 // consumer stops once it handled the current message, as queue:work finishes
 // its running jobs.
 func (cmd *consumeCommand) Run(ctx context.Context, c *console.Console) error {
+	maxMessages, stopAfterMessages, err := cmd.maxMessages.parse("max-messages")
+	if err != nil {
+		return err
+	}
+	maxTime, stopAfterTime, err := cmd.maxTime.parse("max-time")
+	if err != nil {
+		return err
+	}
+
 	name := c.Args[0]
 	definition, ok := From(ctx).definition(name)
 	if !ok {
@@ -46,9 +85,9 @@ func (cmd *consumeCommand) Run(ctx context.Context, c *console.Console) error {
 	}
 
 	consumer, err := ConsumerFor(definition).
-		When(cmd.maxMessages > 0, func(b *ConsumerBuilder) *ConsumerBuilder { return b.StopAfterMessages(cmd.maxMessages) }).
-		When(cmd.maxTime > 0, func(b *ConsumerBuilder) *ConsumerBuilder {
-			return b.StopAfter(time.Duration(cmd.maxTime) * time.Second)
+		When(stopAfterMessages, func(b *ConsumerBuilder) *ConsumerBuilder { return b.StopAfterMessages(maxMessages) }).
+		When(stopAfterTime, func(b *ConsumerBuilder) *ConsumerBuilder {
+			return b.StopAfter(time.Duration(maxTime) * time.Second)
 		}).
 		When(cmd.stopWhenEmpty, func(b *ConsumerBuilder) *ConsumerBuilder { return b.StopWhenEmpty() }).
 		Build(ctx)
