@@ -21,7 +21,7 @@ import (
 //		return kafka.ConsumerOptions{
 //			Topics:  []string{"orders"},
 //			Group:   "orders",
-//			Retries: 3,
+//			Tries:   3,
 //			Backoff: []time.Duration{time.Second, 5 * time.Second},
 //			DLQ:     true,
 //		}
@@ -57,11 +57,15 @@ type ConsumerOptions struct {
 	Connection string
 	// Group is the consumer group, or the connection's.
 	Group string
-	// Retries is how many times a failed message is retried before it is
-	// handled as failed.
-	Retries int
-	// Backoff is how long to wait before each retry, the last one repeating
-	// for the remaining retries.
+	// Tries is how many times a message may be handled before it is handled
+	// as failed, including the first attempt, like the Tries of a queued job.
+	// Zero means 1 attempt, which doesn't retry failed messages, and a
+	// negative value makes Build fail. The last attempt is the one where the
+	// Attempts of the message equal Tries.
+	Tries int
+	// Backoff is how long to wait before each retry, like the Backoff of a
+	// queued job: each retry uses the next entry, and the last one repeats
+	// for the remaining retries. An empty slice retries right away.
 	Backoff []time.Duration
 	// DLQ sends failed messages to a dead letter queue named after the first
 	// topic followed by "-dlq".
@@ -102,8 +106,13 @@ func ConsumerFor(definition Definition) *ConsumerBuilder {
 		Consumer(options.Topics...).
 		WithName(definitionName(definition)).
 		UsingHandler(definition).
-		RetryFailedMessages(options.Retries, options.Backoff...).
+		RetryFailedMessages(max(options.Tries, 1)-1, options.Backoff...).
 		WithMiddleware(options.Middleware...)
+	if options.Tries < 0 {
+		builder.change(func(cfg *consumerConfig) {
+			cfg.invalid = append(cfg.invalid, fmt.Errorf("kafka: the Tries of the consumer %q is %d: a consumer must try each message at least once", definitionName(definition), options.Tries))
+		})
+	}
 	if options.Group != "" {
 		builder.WithGroupID(options.Group)
 	}
