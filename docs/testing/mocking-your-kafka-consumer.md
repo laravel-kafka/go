@@ -7,7 +7,7 @@ If you want to test that your consumers are working correctly, you can mock and 
 
 You just need to tell the fake which messages the consumer should receive, with the `ShouldReceiveMessages` method, and then start your consumer. The fake runs every given message through the consumer and stops after the last one, so you can perform whatever assertions you want to.
 
-For example, let's say you want to test that a blog post is published after consuming a `post-published` message:
+For example, let's say you want to test that a blog post is marked as published after consuming a `post-published` message:
 
 ```go
 func TestPostIsMarkedAsPublished(t *testing.T) {
@@ -17,14 +17,14 @@ func TestPostIsMarkedAsPublished(t *testing.T) {
 	// First, install the fake, and tell it which messages the consumer should receive:
 	kafkatest.New(t, client).ShouldReceiveMessages(
 		&kafka.ConsumerMessage{
-			Topic: "mark-post-as-published-topic",
+			Topic: "post-published",
 			Body:  map[string]any{"post_id": post.ID},
 		},
 	)
 
 	// Now, build your consumer and start consuming messages. It consumes only the
 	// messages given to ShouldReceiveMessages:
-	consumer, err := kafka.NewConsumer("mark-post-as-published-topic").
+	consumer, err := kafka.NewConsumer("post-published").
 		WithHandlerFunc(func(ctx context.Context, message *kafka.ConsumerMessage, _ *kafka.Consumer) error {
 			_, err := db.Table("posts").
 				WhereEq("id", message.Body.(map[string]any)["post_id"]).

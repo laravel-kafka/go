@@ -295,14 +295,14 @@ func (b *ConsumerBuilder) RetryFailedMessagesWhen(times int, when func(err error
 	})
 }
 
-// BeforeConsuming adds a function that runs before the consumer reads each
-// message.
+// BeforeConsuming adds a function that runs before each iteration of the
+// consume loop, whether it receives a message or not.
 func (b *ConsumerBuilder) BeforeConsuming(callback func(ctx context.Context, consumer *Consumer)) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.before = append(cfg.before, callback) })
 }
 
-// AfterConsuming adds a function that runs after the consumer reads each
-// message.
+// AfterConsuming adds a function that runs after each iteration of the
+// consume loop, whether it received a message or not.
 func (b *ConsumerBuilder) AfterConsuming(callback func(ctx context.Context, consumer *Consumer)) *ConsumerBuilder {
 	return b.change(func(cfg *consumerConfig) { cfg.after = append(cfg.after, callback) })
 }
