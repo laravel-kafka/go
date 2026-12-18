@@ -462,9 +462,10 @@ func (p *Producer) forget(receipt *syncReceipt) {
 }
 
 type topicQueues struct {
-	mu       sync.Mutex
-	topics   map[string]topicQueue
-	flushing string
+	mu         sync.Mutex
+	topics     map[string]topicQueue
+	mainTopics int // Topics with messages on the batching client.
+	flushing   string
 }
 
 type topicQueue struct {
@@ -491,6 +492,9 @@ func (q *topicQueues) reserveMain(topic string) <-chan struct{} {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	queue := q.topics[topic]
+	if queue.main == 0 {
+		q.mainTopics++
+	}
 	queue.main++
 	// If new sends arrive during an early flush, let this topic batch
 	// normally until it drains. Repeated flushes would defeat linger.
@@ -517,6 +521,9 @@ func (q *topicQueues) release(topic string, immediate bool) {
 		}
 	} else {
 		queue.main--
+		if queue.main == 0 {
+			q.mainTopics--
+		}
 	}
 	if queue.immediate == 0 && queue.main == 0 {
 		delete(q.topics, topic)
@@ -546,7 +553,7 @@ func (p *Producer) tryFlushBatch(ctx context.Context, topic string) {
 	// Polling also forwards reports to Events. Leave room for the
 	// outstanding messages if a listener is slow to drain the channel.
 	events := p.client.Events()
-	if len(q.topics) != 1 || queue.main < 2 || queue.busy || q.flushing != "" ||
+	if q.mainTopics != 1 || queue.main < 2 || queue.busy || q.flushing != "" ||
 		queue.main > cap(events)-len(events) {
 		q.mu.Unlock()
 		return

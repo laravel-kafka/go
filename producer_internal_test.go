@@ -181,11 +181,12 @@ func TestOnlyThePendingBatchOnTheSyncTopicCanFlushEarly(t *testing.T) {
 		if timeout < 2 {
 			t.Error("the poll is too short to start a native flush")
 		}
-		// A concurrent send should join this flush and leave subsequent
-		// traffic batching normally until the queue drains.
 		if calls == 1 {
-			p.queues.reserveMain("orders")
+			// A sender that reserved before this flush must not start another.
 			p.tryFlushBatch(ctx, "orders")
+			// New traffic during the flush should restore normal batching
+			// until the queue drains.
+			p.queues.reserveMain("orders")
 			p.queues.release("orders", false)
 		}
 
@@ -210,9 +211,14 @@ func TestOnlyThePendingBatchOnTheSyncTopicCanFlushEarly(t *testing.T) {
 	send(1)
 	send(1)
 	p.queues.release("orders", false)
+	// An unrelated send on the immediate client cannot be flushed here.
+	if !p.queues.reserveImmediate("audit") {
+		t.Fatal("expected audit to use the immediate client")
+	}
 	p.queues.reserveMain("orders")
 	send(2)
 	p.queues.release("orders", false)
+	p.queues.release("audit", true)
 	p.Client()
 	p.queues.reserveMain("orders")
 	send(2)
