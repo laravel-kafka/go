@@ -21,6 +21,8 @@ kafka.New(func(cfg *kafka.Config, env *config.Env) {
 
 Leave `linger.ms` and its alias `queue.buffering.max.ms` unset to let `Publish` batch messages and [`PublishSync` send immediately](/producing-messages/producing-messages#synchronous-publishing). Setting either option explicitly applies that delay to both methods. Transactions always use a single client.
 
+The Go client rejects `delivery.report.only.error=true` because a synchronous send needs a report even when it succeeds. Setting `go.delivery.reports=false` disables asynchronous delivery reports and their callbacks and events. Both methods then use the same client, and `PublishSync` still receives its own acknowledgment.
+
 To enable debug mode while developing your application, set the `debug` option:
 
 ```go
@@ -53,6 +55,8 @@ kafka.New(func(cfg *kafka.Config, env *config.Env) {
 The available callbacks are `OnDeliveryReport`, `OnError`, `OnLog` and `OnStatistics`. Delivery failures are also dispatched as `kafka.MessageDeliveryFailed` events, so you usually don't need a delivery report callback to find out about them.
 
 Callbacks set on a connection are applied to its producer and to the consumers created using it.
+
+Setting a positive `statistics.interval.ms` keeps all sends on one producer so its statistics include every message. When the connection uses two producer clients, both can call `OnError` and `OnLog` concurrently. A broker outage can trigger a `KafkaErrorOccurred` event from each client.
 
 ### Transactions
 

@@ -65,7 +65,7 @@ By default, `PublishSync` skips the wait for a batch to fill. The first synchron
 
 While a topic has messages in flight, both methods use the client that sent the first one. For example, a `PublishSync` call joins an earlier batch on the same topic. Canceling a synchronous wait leaves the message in flight, so a subsequent `Publish` on that topic can use the second client too. Other topics can still batch as usual. If order matters, use the same key and wait for each `Send` to return successfully before starting the next one.
 
-Transactional connections and connections with an explicit `linger.ms` or `queue.buffering.max.ms` use one client for both calls. Set either option to `5` to use librdkafka's usual 5 ms batching delay for both.
+Transactions, explicit `linger.ms` or `queue.buffering.max.ms` settings, [producer statistics or disabled asynchronous delivery reports](/producing-messages/configuring-producers) keep both methods on one client. To use librdkafka's usual 5 ms batching delay for both methods, set `linger.ms` to `5`.
 
 ### Publishing using another connection
 

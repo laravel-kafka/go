@@ -23,7 +23,7 @@ func producerCluster(t *testing.T) *ckafka.MockCluster {
 	return cluster
 }
 
-func TestExplicitLingerAndTransactionsUseOneClient(t *testing.T) {
+func TestProducerOptionsThatRequireOneClient(t *testing.T) {
 	cluster := producerCluster(t)
 	ctx := laraveltest.New(t, laravel.Options{}).Context()
 	for _, test := range []struct {
@@ -34,6 +34,8 @@ func TestExplicitLingerAndTransactionsUseOneClient(t *testing.T) {
 		{"linger.ms", 20},
 		{"queue.buffering.max.ms", 15},
 		{"transactional.id", "payments"},
+		{"statistics.interval.ms", time.Second},
+		{"go.delivery.reports", false},
 	} {
 		for _, shared := range []bool{false, true} {
 			cfg := NewConnectionConfig(cluster.BootstrapServers())
@@ -52,6 +54,54 @@ func TestExplicitLingerAndTransactionsUseOneClient(t *testing.T) {
 			}
 			producer.close()
 		}
+	}
+}
+
+func TestSuccessReportsCannotBeSuppressedForSyncSends(t *testing.T) {
+	cluster := producerCluster(t)
+	ctx := laraveltest.New(t, laravel.Options{}).Context()
+	cfg := NewConnectionConfig(cluster.BootstrapServers())
+	cfg.Producer.Options["delivery.report.only.error"] = true
+	conn := &connection{name: "orders", config: &cfg}
+	if p, err := conn.producer(ctx); err == nil {
+		p.close()
+		t.Fatal("created a producer that can never acknowledge a successful sync send")
+	}
+
+	// Disabling forwarding to Events still allows private delivery channels.
+	delete(cfg.Producer.Options, "delivery.report.only.error")
+	cfg.Producer.Options["go.delivery.reports"] = false
+	p, err := conn.producer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.close)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := p.ProduceSync(ctx, NewMessage().OnTopic("orders"), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncSendFallsBackIfTheSecondClientCannotStart(t *testing.T) {
+	cluster := producerCluster(t)
+	ctx := laraveltest.New(t, laravel.Options{}).Context()
+	cfg := NewConnectionConfig(cluster.BootstrapServers())
+	conn := &connection{name: "orders", config: &cfg}
+	p, err := conn.producer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.close)
+	broken := NewConnectionConfig(cluster.BootstrapServers())
+	broken.Producer.Options["invalid.option"] = true
+	p.synchronous.config = &broken
+
+	if err := p.ProduceSync(ctx, NewMessage().OnTopic("orders"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if p.synchronous.client != nil {
+		t.Fatal("expected the main client to deliver the message")
 	}
 }
 
@@ -135,13 +185,14 @@ func TestFlushIncludesCanceledSynchronousSends(t *testing.T) {
 		t.Fatalf("got %v, want context cancellation", err)
 	}
 	var pending *CouldNotPublishError
-	if err := p.Flush(ctx); !errors.As(err, &pending) || pending.Undelivered != 1 {
-		t.Fatalf("got %v, want one outstanding delivery", err)
+	// Len also counts pending events and requests, including broker errors.
+	if err := p.Flush(ctx); !errors.As(err, &pending) || pending.Undelivered < 1 {
+		t.Fatalf("got %v, want at least one outstanding delivery", err)
 	}
 	if err := p.Produce(ctx, NewMessage().OnTopic("invoices"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Flush(ctx); !errors.As(err, &pending) || pending.Undelivered != 2 {
-		t.Fatalf("got %v, want one outstanding delivery on each client", err)
+	if err := p.Flush(ctx); !errors.As(err, &pending) || pending.Undelivered < 2 {
+		t.Fatalf("got %v, want at least one outstanding delivery on each client", err)
 	}
 }

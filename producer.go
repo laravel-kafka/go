@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -100,6 +101,18 @@ type LogEvent struct {
 func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 	cfg := conn.config
 	configMap := toConfigMap(cfg.producerOptions())
+	// The Go client reads these options as booleans. Passing strings can
+	// bypass its rejection of delivery.report.only.error, leaving a sync
+	// send waiting forever for a successful report.
+	for _, key := range []string{"delivery.report.only.error", "go.delivery.reports"} {
+		if value, ok := configMap[key].(string); ok {
+			enabled, err := strconv.ParseBool(value)
+			if err != nil {
+				return nil, fmt.Errorf("kafka: invalid %s for the %q connection: %w", key, conn.name, err)
+			}
+			configMap[key] = enabled
+		}
+	}
 	if conn.queues != nil {
 		configMap["linger.ms"] = 0
 		// Sync sends use private delivery channels. Avoid allocating a
@@ -130,9 +143,11 @@ func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 		ctx:           context.WithoutCancel(ctx),
 		done:          make(chan struct{}),
 	}
-	// A transaction must use the client that began it. Respect an explicit
-	// linger setting under either name, including zero.
-	if !p.transactional && configMap["linger.ms"] == nil && configMap["queue.buffering.max.ms"] == nil {
+	// Keep one client for transactions, explicit batching settings and
+	// connection-wide statistics. Routing needs every delivery report.
+	stats := configMap["statistics.interval.ms"]
+	if !p.transactional && configMap["linger.ms"] == nil && configMap["queue.buffering.max.ms"] == nil &&
+		(stats == nil || stats == "0") && configMap["go.delivery.reports"] != false {
 		p.queues = &topicQueues{topics: make(map[string]topicQueue)}
 		p.synchronous = &connection{name: conn.name, config: cfg, idKey: conn.idKey, queues: p.queues}
 	}
@@ -239,7 +254,7 @@ func (p *Producer) Produce(ctx context.Context, message *Message, serializer Ser
 
 // ProduceSync waits for Kafka to acknowledge message. By default it skips
 // the batching delay unless earlier messages are queued for the same topic.
-// Transactions and explicit linger settings always use the main client.
+// Transactions, explicit linger settings and statistics use the main client.
 func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer Serializer) error {
 	delivery := make(chan ckafka.Event, 1)
 	if err := p.produce(ctx, message, serializer, delivery); err != nil {
@@ -330,11 +345,7 @@ func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery
 	immediate := delivery != nil && (!p.exposed.Load() || p.client.Len() == 0)
 	var err error
 	if p.queues.reserve(topic, immediate) {
-		var producer *Producer
-		producer, err = p.synchronous.producer(p.ctx)
-		if err == nil {
-			err = producer.enqueue(ctx, record, delivery)
-		}
+		err = p.sendImmediate(ctx, record, delivery)
 	} else {
 		err = p.send(ctx, record, delivery)
 	}
@@ -343,6 +354,28 @@ func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery
 	}
 
 	return err
+}
+
+// A concurrent sender can replace the sync client between lookup and
+// enqueue. Retry once if the retired client refused the message.
+func (p *Producer) sendImmediate(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
+	var err error
+	for range 2 {
+		var producer *Producer
+		producer, err = p.synchronous.producer(p.ctx)
+		if err != nil {
+			break
+		}
+		err = producer.enqueue(ctx, record, delivery)
+		if err == nil || ctx.Err() != nil || !producer.replaceable() {
+			return err
+		}
+	}
+	if !p.queues.fallback(topicOf(record.TopicPartition)) {
+		return err
+	}
+
+	return p.send(ctx, record, delivery)
 }
 
 type topicQueues struct {
@@ -367,6 +400,20 @@ func (q *topicQueues) reserve(topic string, immediate bool) bool {
 	q.topics[topic] = queue
 
 	return queue.immediate
+}
+
+// Fall back to the main client only if no other message could be overtaken.
+func (q *topicQueues) fallback(topic string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	queue := q.topics[topic]
+	if queue.pending != 1 {
+		return false
+	}
+	queue.immediate = false
+	q.topics[topic] = queue
+
+	return true
 }
 
 func (q *topicQueues) release(topic string) {
