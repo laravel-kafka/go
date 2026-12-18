@@ -159,6 +159,45 @@ func TestAsyncTrafficReturnsToBatchingAfterAnImmediateSend(t *testing.T) {
 	}
 }
 
+func TestPublishedListenerCanEnqueueOnTheSameTopic(t *testing.T) {
+	cluster := producerCluster(t)
+	cfg := NewConnectionConfig(cluster.BootstrapServers())
+	conn := &connection{name: "orders", config: &cfg}
+	var p *Producer
+	queued := make(chan error, 1)
+	listener := laravel.Listen(func(ctx context.Context, event MessagePublished) error {
+		if event.Message.Body() == "paid" {
+			queued <- p.Produce(ctx, NewMessage().OnTopic("orders").WithBody("shipped"), nil)
+		}
+		return nil
+	})
+	app := laraveltest.New(t, laravel.Options{Listeners: []laravel.Listener{listener}})
+	ctx, cancel := context.WithTimeout(app.Context(), 5*time.Second)
+	defer cancel()
+	var err error
+	p, err = conn.producer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.close)
+
+	// The listener runs before ProduceSync starts reading its own report.
+	if err := p.ProduceSync(ctx, NewMessage().OnTopic("orders").WithBody("paid"), nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-queued:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := p.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSyncClientIsLazySharedAndReplacedIndependently(t *testing.T) {
 	cluster := producerCluster(t)
 	if err := cluster.CreateTopic("orders", 1, 1); err != nil {
@@ -260,5 +299,42 @@ func TestFlushIncludesCanceledSynchronousSends(t *testing.T) {
 	}
 	if err := p.Flush(ctx); !errors.As(err, &pending) || pending.Undelivered < 2 {
 		t.Fatalf("got %v, want at least one outstanding delivery on each client", err)
+	}
+}
+
+func TestUnreportedSyncDeliveryDoesNotBlockTheTopicAfterClose(t *testing.T) {
+	cluster := producerCluster(t)
+	if err := cluster.SetBrokerDown(1); err != nil {
+		t.Fatal(err)
+	}
+	ctx := laraveltest.New(t, laravel.Options{}).Context()
+	cfg := NewConnectionConfig(cluster.BootstrapServers())
+	cfg.OnError = func(context.Context, error) {}
+	conn := &connection{name: "orders", config: &cfg}
+	p, err := conn.producer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.close)
+
+	delivery := make(chan ckafka.Event, 1)
+	if err := p.produce(ctx, NewMessage().OnTopic("orders"), nil, delivery); err != nil {
+		t.Fatal(err)
+	}
+	// Skip the purge and flush to simulate shutdown with an unserved report.
+	syncClient := p.synchronous.activeProducer()
+	syncClient.client.Close()
+	select {
+	case event := <-delivery:
+		if event != nil {
+			t.Fatalf("expected a missing report, got %v", event)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("synchronous sender still waiting after client closed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := p.Produce(ctx, NewMessage().OnTopic("orders"), nil); err != nil {
+		t.Fatalf("topic still blocked after close: %v", err)
 	}
 }

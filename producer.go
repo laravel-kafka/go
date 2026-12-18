@@ -38,7 +38,9 @@ type Producer struct {
 	queues *topicQueues
 	// The immediate client releases the topic before notifying the sender.
 	// A MessagePublished listener may itself enqueue another message.
-	receipts chan ckafka.Event
+	receipts  chan ckafka.Event
+	pendingMu sync.Mutex
+	pending   map[*syncReceipt]struct{}
 	// Once Client is exposed, raw sends may also be in the client's queue.
 	exposed atomic.Bool
 	// ctx carries the application to the events dispatched from librdkafka's
@@ -153,6 +155,7 @@ func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 	stats := configMap["statistics.interval.ms"]
 	if conn.queues != nil {
 		p.receipts = make(chan ckafka.Event)
+		p.pending = make(map[*syncReceipt]struct{})
 		go p.handleReceipts()
 	} else if !p.transactional && configMap["linger.ms"] == nil && configMap["queue.buffering.max.ms"] == nil &&
 		(stats == nil || stats == "0") {
@@ -175,6 +178,12 @@ func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 		p.transactions.Unlock()
 		if p.synchronous != nil {
 			p.synchronous.close()
+		}
+		if p.receipts != nil {
+			// The receipt handler finishes any unreported sends before it
+			// closes done. No native poller or flush can still be sending.
+			close(p.receipts)
+			return
 		}
 		close(p.done)
 	}()
@@ -269,24 +278,36 @@ func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer
 		return err
 	}
 
-	select {
-	case event := <-delivery:
-		report, _ := event.(*ckafka.Message)
-
+	if report, ok := p.waitForDelivery(delivery, ctx.Done()); ok {
 		return p.report(report, true)
-	case <-ctx.Done():
-		// Canceling the wait does not cancel the send. Report its outcome
-		// in the background just like an asynchronous send.
-		go func() {
-			select {
-			case event := <-delivery:
-				report, _ := event.(*ckafka.Message)
-				_ = p.report(report, false)
-			case <-p.done:
-			}
-		}()
-		return ctx.Err()
 	}
+
+	// Canceling the wait does not cancel the send. Report its outcome
+	// in the background just like an asynchronous send.
+	go func() {
+		report, _ := p.waitForDelivery(delivery, nil)
+		_ = p.report(report, false)
+	}()
+
+	return ctx.Err()
+}
+
+func (p *Producer) waitForDelivery(delivery <-chan ckafka.Event, canceled <-chan struct{}) (*ckafka.Message, bool) {
+	var event ckafka.Event
+	select {
+	case event = <-delivery:
+	case <-p.done:
+		// A final delivery may already be buffered when close completes.
+		select {
+		case event = <-delivery:
+		default:
+		}
+	case <-canceled:
+		return nil, false
+	}
+	report, _ := event.(*ckafka.Message)
+
+	return report, true
 }
 
 func (p *Producer) produce(ctx context.Context, message *Message, serializer Serializer, delivery chan ckafka.Event) error {
@@ -382,7 +403,7 @@ func (p *Producer) tryImmediate(ctx context.Context, record *ckafka.Message, del
 		return false, nil
 	}
 	id := record.Opaque.(publishedID)
-	record.Opaque = syncReceipt{id: string(id), delivery: delivery}
+	record.Opaque = &syncReceipt{topic: topic, id: string(id), delivery: delivery}
 	for range 2 {
 		producer, err := p.synchronous.producer(p.ctx)
 		if err != nil {
@@ -405,6 +426,7 @@ func (p *Producer) tryImmediate(ctx context.Context, record *ckafka.Message, del
 }
 
 type syncReceipt struct {
+	topic    string
 	id       string
 	delivery chan ckafka.Event
 }
@@ -412,18 +434,27 @@ type syncReceipt struct {
 // Release the topic independently of the caller, which may be waiting for
 // another send from a MessagePublished listener or may have canceled.
 func (p *Producer) handleReceipts() {
-	for {
-		select {
-		case event := <-p.receipts:
-			message := event.(*ckafka.Message)
-			receipt := message.Opaque.(syncReceipt)
-			p.queues.release(topicOf(message.TopicPartition), true)
-			message.Opaque = receipt.id
-			receipt.delivery <- message
-		case <-p.done:
-			return
-		}
+	for event := range p.receipts {
+		message := event.(*ckafka.Message)
+		receipt := message.Opaque.(*syncReceipt)
+		p.forget(receipt)
+		p.queues.release(receipt.topic, true)
+		message.Opaque = receipt.id
+		receipt.delivery <- message
 	}
+	// A short flush during fatal recovery can leave reports unserved.
+	// Only release this client's sends, never its replacement's.
+	for receipt := range p.pending {
+		p.queues.release(receipt.topic, true)
+		receipt.delivery <- nil
+	}
+	close(p.done)
+}
+
+func (p *Producer) forget(receipt *syncReceipt) {
+	p.pendingMu.Lock()
+	delete(p.pending, receipt)
+	p.pendingMu.Unlock()
 }
 
 type topicQueues struct {
@@ -484,11 +515,22 @@ func (q *topicQueues) release(topic string, immediate bool) {
 }
 
 // send waits for space when librdkafka's queue is full.
-func (p *Producer) send(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
+func (p *Producer) send(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) (err error) {
 	p.usage.RLock()
 	defer p.usage.RUnlock()
 	if p.closed || p.client.IsClosed() {
 		return p.errClosed()
+	}
+	if p.receipts != nil {
+		receipt := record.Opaque.(*syncReceipt)
+		p.pendingMu.Lock()
+		p.pending[receipt] = struct{}{}
+		p.pendingMu.Unlock()
+		defer func() {
+			if err != nil {
+				p.forget(receipt)
+			}
+		}()
 	}
 
 	for {
