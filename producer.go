@@ -274,7 +274,7 @@ func (p *Producer) Produce(ctx context.Context, message *Message, serializer Ser
 
 // ProduceSync waits for Kafka to acknowledge message. By default it skips
 // the batching delay or joins an earlier batch on the same topic. It can
-// start that batch early when no other topics are queued.
+// start that batch early when no other topics are queued on the main client.
 // Transactions, explicit linger settings and statistics use the main client.
 func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer Serializer) error {
 	delivery := make(chan ckafka.Event, 1)
@@ -533,8 +533,9 @@ func (q *topicQueues) release(topic string, immediate bool) {
 }
 
 // The Go client rounds the remaining timeout down to whole milliseconds.
-// Two milliseconds is the shortest timeout that can start a native flush.
-// Event polling can take longer than the requested timeout.
+// A 2 ms timeout gives the native flush about 1 ms. If the broker thread
+// misses that window, normal batching continues. Polling for events can
+// take longer than the requested timeout.
 const batchPoll = 2 * time.Millisecond
 
 // Flush affects the whole client. Only start a batch early when the sync
