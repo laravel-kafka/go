@@ -17,7 +17,7 @@ This function returns a `*kafka.PendingMessage`, which you can use to configure 
 
 Messages are published asynchronously by default. Calling `Send` queues the message on the producer, which delivers it in the background, so your handlers don't wait for Kafka to acknowledge each message.
 
-Every connection has a single producer, created the first time you publish a message and shared by every message published through that connection. Queued messages are flushed, which means the application waits until Kafka acknowledged them, at the following moments:
+Every connection reuses its producer. Queued messages are flushed, which means the application waits until Kafka acknowledged them, at the following moments:
 
 - Every second, through the `kafka:flush` tick, while your server, your queue workers and `kafka:consume` run.
 - When the server, a queue worker or a consumer shuts down, after the requests, jobs and messages in progress finish.
@@ -60,6 +60,14 @@ err := kafka.PublishSync("topic-name").
 ```
 
 The error is yours to handle: unlike the messages queued with `kafka.Publish`, a message `kafka.PublishSync` could not deliver is not logged. The `kafka.MessageDeliveryFailed` event is still dispatched.
+
+By default, `PublishSync` skips the wait for a batch to fill. The first synchronous send that can go out immediately opens a second Kafka client with `linger.ms` set to zero. The connection reuses it for later sends. `Publish` batches messages on the main client.
+
+If a batch is pending on the same topic, `PublishSync` joins that batch. In the other direction, `Publish` waits for earlier synchronous sends on that topic to finish before queuing its message. This can happen when another goroutine is publishing or a canceled wait left a message in flight. Use a context deadline to bound the wait. Other topics can still batch as usual.
+
+Canceling the wait for a synchronous delivery does not cancel the message. The producer reports its outcome in the background. If order matters, use the same key and wait for each `Send` to return successfully before starting the next one.
+
+Transactions, explicit `linger.ms` or `queue.buffering.max.ms` settings, and [producer statistics](/producing-messages/configuring-producers#configuration-callbacks) keep both methods on one client. To use librdkafka's usual 5 ms batching delay for both methods, set `linger.ms` to `5`.
 
 ### Publishing using another connection
 

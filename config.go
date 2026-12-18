@@ -286,7 +286,7 @@ var producerOnlyOptions = []string{
 	"message.send.max.retries", "retries", "retry.backoff.ms",
 	"queue.buffering.backpressure.threshold", "compression.codec",
 	"compression.type", "batch.num.messages", "batch.size",
-	"delivery.report.only.error", "dr_cb", "dr_msg_cb",
+	"delivery.report.only.error", "go.delivery.reports", "dr_cb", "dr_msg_cb",
 	"sticky.partitioning.linger.ms", "acks", "request.required.acks",
 	"message.timeout.ms", "delivery.timeout.ms", "partitioner",
 }

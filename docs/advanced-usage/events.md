@@ -46,7 +46,7 @@ An error a listener returns is reported, and never fails the message or the cons
 
 The `Connection` of the producer events is the name of the connection the message was published on, as configured in `Config.Connections`, so listeners can tell the clusters of an application apart, or publish a message again on the same one.
 
-Delivery reports arrive in the background, as Kafka acknowledges each message, so `MessageDelivered` and `MessageDeliveryFailed` are dispatched after the code that published the message returned, with a context that carries your application but not the values of the request or job that published it. A message published with `PublishSync` dispatches them before `Send` returns. See [producing messages](/producing-messages/producing-messages) for when queued messages are flushed.
+Delivery reports arrive in the background, as Kafka acknowledges each message, so `MessageDelivered` and `MessageDeliveryFailed` are dispatched after the code that published the message returned, with a context that carries your application but not the values of the request or job that published it. A message published with `PublishSync` dispatches them before `Send` returns unless you cancel the wait, in which case the producer dispatches them in the background. See [producing messages](/producing-messages/producing-messages) for when queued messages are flushed.
 
 ### Consumer events
 

@@ -3,7 +3,7 @@ title: Configuring your kafka producer
 weight: 2
 ---
 
-Each connection has a single producer, shared by every message published through that connection. The producer is configured in the connection configuration, in the function you give to `kafka.New` in `bootstrap/app.go`.
+Each connection shares a producer, configured in the function you give to `kafka.New` in `bootstrap/app.go`.
 
 ### Defining configuration options
 
@@ -15,10 +15,13 @@ kafka.New(func(cfg *kafka.Config, env *config.Env) {
 	conn.Options["client.id"] = "my-application"
 	conn.Producer.Options["compression.codec"] = "snappy"
 	conn.Producer.Options["enable.idempotence"] = true
-	conn.Producer.Options["linger.ms"] = 5
 	cfg.Connections["default"] = conn
 }),
 ```
+
+Leave `linger.ms` and its alias `queue.buffering.max.ms` unset to let `Publish` batch messages and [`PublishSync` send immediately](/producing-messages/producing-messages#synchronous-publishing). Setting either option explicitly applies that delay to both methods. Transactions always use a single client.
+
+The producer rejects `delivery.report.only.error=true` and `go.delivery.reports=false`. Both can discard the acknowledgment a synchronous send needs when it shares a batch with asynchronous sends.
 
 To enable debug mode while developing your application, set the `debug` option:
 
@@ -52,6 +55,8 @@ kafka.New(func(cfg *kafka.Config, env *config.Env) {
 The available callbacks are `OnDeliveryReport`, `OnError`, `OnLog` and `OnStatistics`. Delivery failures are also dispatched as `kafka.MessageDeliveryFailed` events, so you usually don't need a delivery report callback to find out about them.
 
 Callbacks set on a connection are applied to its producer and to the consumers created using it.
+
+Setting a positive `statistics.interval.ms` keeps all sends on one producer so its statistics include every message. When the connection uses two producer clients, both can call `OnError` and `OnLog` concurrently. A broker outage can trigger a `KafkaErrorOccurred` event from each client.
 
 ### Transactions
 

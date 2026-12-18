@@ -48,8 +48,8 @@ func (c *Connection) Flush(ctx context.Context) error {
 	return conn.flush(ctx)
 }
 
-// Producer returns the connection's producer, creating it on first use. Every
-// message published through the connection shares it. After a fatal error,
+// Producer returns the connection's shared producer, creating it on first use.
+// Synchronous sends can use a separate client inside it. After a fatal error,
 // or a transaction commit or abort that timed out on every attempt, the
 // connection closes its producer and creates a new one, so get the producer
 // again instead of keeping it.
@@ -117,6 +117,9 @@ type connection struct {
 	name   string
 	config *ConnectionConfig
 	idKey  string
+	// queues is set on the internal sync client so deliveries on either
+	// client release the same topic reservation.
+	queues *topicQueues
 
 	mu     sync.Mutex
 	client *Producer
@@ -177,7 +180,7 @@ func (c *connection) producer(ctx context.Context) (*Producer, error) {
 	if producer := c.current(); producer != nil {
 		return producer, nil
 	}
-	producer, err := newProducer(ctx, c.name, c.config, c.idKey)
+	producer, err := newProducer(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -200,17 +203,34 @@ func (c *connection) current() *Producer {
 	return c.client
 }
 
+// activeProducer returns the current producer without creating one.
+func (c *connection) activeProducer() *Producer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.current()
+}
+
 // flush flushes the connection's producer, if it has one.
 func (c *connection) flush(ctx context.Context) error {
-	c.mu.Lock()
-	producer := c.current()
-	c.mu.Unlock()
-
+	producer := c.activeProducer()
 	if producer == nil {
 		return nil
 	}
 
 	return producer.Flush(ctx)
+}
+
+// close retires a synchronous client with its owning producer.
+func (c *connection) close() {
+	c.mu.Lock()
+	producer := c.client
+	c.client = nil
+	c.mu.Unlock()
+
+	if producer != nil {
+		producer.close()
+	}
 }
 
 func joinNames(names []string) string {
