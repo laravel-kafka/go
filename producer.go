@@ -33,11 +33,8 @@ type Producer struct {
 	// synchronous owns the lazily created client for sends that don't wait
 	// for a batch. It has its own fatal error recovery.
 	synchronous *connection
-	// queued tracks the topics with outstanding asynchronous deliveries.
-	// A sync send can bypass batches for other topics without passing an
-	// earlier message for its own partition.
-	queuedMu sync.Mutex
-	queued   map[string]int
+	// Both clients share the topic queues until their deliveries complete.
+	queues *topicQueues
 	// Once Client is exposed, raw sends may also be in the client's queue.
 	exposed atomic.Bool
 	// ctx carries the application to the events dispatched from librdkafka's
@@ -103,7 +100,7 @@ type LogEvent struct {
 func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 	cfg := conn.config
 	configMap := toConfigMap(cfg.producerOptions())
-	if conn.syncOnly {
+	if conn.queues != nil {
 		configMap["linger.ms"] = 0
 		// Sync sends use private delivery channels. Avoid allocating a
 		// second pair of million-entry channels for this client's events.
@@ -128,6 +125,7 @@ func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 		idKey:         conn.idKey,
 		client:        client,
 		serializer:    serializer,
+		queues:        conn.queues,
 		transactional: cfg.Transactional(),
 		ctx:           context.WithoutCancel(ctx),
 		done:          make(chan struct{}),
@@ -135,8 +133,8 @@ func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 	// A transaction must use the client that began it. Respect an explicit
 	// linger setting under either name, including zero.
 	if !p.transactional && configMap["linger.ms"] == nil && configMap["queue.buffering.max.ms"] == nil {
-		p.synchronous = &connection{name: conn.name, config: cfg, idKey: conn.idKey, syncOnly: true}
-		p.queued = make(map[string]int)
+		p.queues = &topicQueues{topics: make(map[string]topicQueue)}
+		p.synchronous = &connection{name: conn.name, config: cfg, idKey: conn.idKey, queues: p.queues}
 	}
 	var handlers sync.WaitGroup
 	handlers.Go(p.handleEvents)
@@ -254,6 +252,18 @@ func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer
 
 		return p.report(report, true)
 	case <-ctx.Done():
+		// Canceling the wait does not cancel the send. Keep later messages
+		// on its queue until Kafka reports the outcome.
+		if p.queues != nil {
+			go func() {
+				select {
+				case event := <-delivery:
+					report, _ := event.(*ckafka.Message)
+					_ = p.report(report, false)
+				case <-p.done:
+				}
+			}()
+		}
 		return ctx.Err()
 	}
 }
@@ -283,7 +293,7 @@ func (p *Producer) produce(ctx context.Context, message *Message, serializer Ser
 		TopicPartition: ckafka.TopicPartition{Topic: &topic, Partition: message.Partition()},
 		Value:          payload,
 		Headers:        p.headers(message),
-		Opaque:         message.ID(),
+		Opaque:         publishedID(message.ID()),
 	}
 	if message.Key() != "" {
 		record.Key = []byte(message.Key())
@@ -298,8 +308,11 @@ func (p *Producer) produce(ctx context.Context, message *Message, serializer Ser
 	return nil
 }
 
-// enqueue keeps a sync send behind earlier queued messages on its topic.
-// With no batch to join, the sync client can send it immediately.
+// publishedID distinguishes our reports from messages sent through Client.
+type publishedID string
+
+// enqueue keeps outstanding messages on a topic together, even when a
+// caller stops waiting for a synchronous delivery.
 func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
 	p.usage.RLock()
 	defer p.usage.RUnlock()
@@ -312,50 +325,59 @@ func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery
 	}
 
 	topic := topicOf(record.TopicPartition)
-	if delivery == nil {
-		p.queuedMu.Lock()
-		p.queued[topic]++
-		p.queuedMu.Unlock()
-		err := p.send(ctx, record, nil)
-		if err != nil {
-			p.dequeued(record)
+	// Raw sends can use private delivery channels, so only bypass the
+	// exposed client when its entire queue is empty.
+	immediate := delivery != nil && (!p.exposed.Load() || p.client.Len() == 0)
+	var err error
+	if p.queues.reserve(topic, immediate) {
+		var producer *Producer
+		producer, err = p.synchronous.producer(p.ctx)
+		if err == nil {
+			err = producer.enqueue(ctx, record, delivery)
 		}
-
-		return err
-	}
-
-	if !p.hasQueued(topic) {
-		producer, err := p.synchronous.producer(p.ctx)
-		if err != nil {
-			return err
-		}
-
-		return producer.enqueue(ctx, record, delivery)
-	}
-
-	return p.send(ctx, record, delivery)
-}
-
-func (p *Producer) hasQueued(topic string) bool {
-	// Raw sends can use their own delivery channels, so we can't track
-	// them by topic. Wait for the whole queue to clear in that case.
-	if p.exposed.Load() {
-		return p.client.Len() != 0
-	}
-	p.queuedMu.Lock()
-	defer p.queuedMu.Unlock()
-
-	return p.queued[topic] != 0
-}
-
-func (p *Producer) dequeued(record *ckafka.Message) {
-	topic := topicOf(record.TopicPartition)
-	p.queuedMu.Lock()
-	defer p.queuedMu.Unlock()
-	if p.queued[topic] <= 1 {
-		delete(p.queued, topic)
 	} else {
-		p.queued[topic]--
+		err = p.send(ctx, record, delivery)
+	}
+	if err != nil {
+		p.queues.release(topic)
+	}
+
+	return err
+}
+
+type topicQueues struct {
+	mu     sync.Mutex
+	topics map[string]topicQueue
+}
+
+type topicQueue struct {
+	immediate bool
+	pending   int
+}
+
+// The first message selects the client until the last report arrives.
+func (q *topicQueues) reserve(topic string, immediate bool) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	queue := q.topics[topic]
+	if queue.pending == 0 {
+		queue.immediate = immediate
+	}
+	queue.pending++
+	q.topics[topic] = queue
+
+	return queue.immediate
+}
+
+func (q *topicQueues) release(topic string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	queue := q.topics[topic]
+	queue.pending--
+	if queue.pending == 0 {
+		delete(q.topics, topic)
+	} else {
+		q.topics[topic] = queue
 	}
 }
 
@@ -466,9 +488,6 @@ func (p *Producer) handleEvents() {
 	for event := range p.client.Events() {
 		switch e := event.(type) {
 		case *ckafka.Message:
-			if p.synchronous != nil {
-				p.dequeued(e)
-			}
 			_ = p.report(e, false)
 		case ckafka.Error:
 			_ = p.observe(e)
@@ -488,6 +507,12 @@ func (p *Producer) report(message *ckafka.Message, returned bool) error {
 	}
 
 	id, _ := message.Opaque.(string)
+	if published, ok := message.Opaque.(publishedID); ok {
+		id = string(published)
+		if p.queues != nil {
+			p.queues.release(topicOf(message.TopicPartition))
+		}
+	}
 	report := DeliveryReport{
 		Topic:     topicOf(message.TopicPartition),
 		Partition: message.TopicPartition.Partition,

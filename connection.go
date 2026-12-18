@@ -117,8 +117,9 @@ type connection struct {
 	name   string
 	config *ConnectionConfig
 	idKey  string
-	// syncOnly is the internal client used to skip batching on sync sends.
-	syncOnly bool
+	// queues is set on the internal sync client so deliveries on either
+	// client release the same topic reservation.
+	queues *topicQueues
 
 	mu     sync.Mutex
 	client *Producer

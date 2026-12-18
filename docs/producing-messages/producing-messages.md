@@ -61,9 +61,9 @@ err := kafka.PublishSync("topic-name").
 
 The error is yours to handle: unlike the messages queued with `kafka.Publish`, a message `kafka.PublishSync` could not deliver is not logged. The `kafka.MessageDeliveryFailed` event is still dispatched.
 
-By default, `PublishSync` skips the wait for a batch to fill. The first synchronous send that can go out immediately opens a second Kafka client with `linger.ms` set to zero. The connection reuses it for later sends. `Publish` keeps batching messages on the main client.
+By default, `PublishSync` skips the wait for a batch to fill. The first synchronous send that can go out immediately opens a second Kafka client with `linger.ms` set to zero. The connection reuses it for later sends. `Publish` normally batches messages on the main client.
 
-If you call `Publish` and then `PublishSync` on the same topic while the first message is still queued, the second joins the same queue so it can't pass the first. Batches on other topics can fill as usual. If order matters, use the same key and wait for each `Send` to return successfully before starting the next one. A canceled wait can leave a message in flight.
+While a topic has messages in flight, both methods use the client that sent the first one. For example, a `PublishSync` call joins an earlier batch on the same topic. Canceling a synchronous wait leaves the message in flight, so a subsequent `Publish` on that topic can use the second client too. Other topics can still batch as usual. If order matters, use the same key and wait for each `Send` to return successfully before starting the next one.
 
 Transactional connections and connections with an explicit `linger.ms` or `queue.buffering.max.ms` use one client for both calls. Set either option to `5` to use librdkafka's usual 5 ms batching delay for both.
 

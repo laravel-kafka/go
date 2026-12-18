@@ -4,11 +4,67 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"go.laravel.com/eventtest"
 
 	"go.laravelkafka.com"
 )
+
+func TestAsyncSendDoesNotPassACanceledSyncSend(t *testing.T) {
+	cluster := newCluster(t, "orders")
+	reports := make(chan kafka.DeliveryReport, 3)
+	client := cluster.app(func(cfg *kafka.Config) {
+		conn := cfg.Connections["default"]
+		conn.OnDeliveryReport = func(_ context.Context, report kafka.DeliveryReport) {
+			reports <- report
+		}
+		cfg.Connections["default"] = conn
+	})
+	ctx, stop := context.WithTimeout(client.Context(), 10*time.Second)
+	defer stop()
+	producer, err := kafka.Use("").Producer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { producer.Client().Close() })
+
+	// Warm the main client. The sync client still needs to fetch metadata,
+	// so the main client could overtake it if the sends use separate queues.
+	if err := kafka.Publish("orders").WithKey("42").WithBody("warmup").Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reports:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := cluster.mock.SetRoundtripDuration(1, 40*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	paid := kafka.PublishSync("orders").WithKey("42").WithBody("paid")
+	if err := paid.Send(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context cancellation", err)
+	}
+	shipped := kafka.Publish("orders").WithKey("42").WithBody("shipped")
+	if err := shipped.Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{paid.Message().ID(): 1, shipped.Message().ID(): 2}
+	for len(want) > 0 {
+		select {
+		case report := <-reports:
+			if report.Err != nil || report.Offset != want[report.MessageID] {
+				t.Fatalf("got %+v, want offsets %v", report, want)
+			}
+			delete(want, report.MessageID)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}
 
 func TestSyncMessagesDoNotOvertakeQueuedMessagesWithTheSameKey(t *testing.T) {
 	t.Parallel()
