@@ -2,6 +2,10 @@
 
 All relevant changes to `go.laravelkafka.com` will be documented here.
 
+##[2026-12-18 v0.3.0](https://github.com/laravel-kafka/go/compare/v0.2.0...v0.3.0)
+* Open a second Kafka client on demand so `kafka.PublishSync` can skip the default 5 ms batching delay while `kafka.Publish` keeps batching messages. `Flush` checks for delivery sooner and waits for both clients. The producer now rejects `delivery.report.only.error=true` and `go.delivery.reports=false`, which can discard the acknowledgment a synchronous send waits for, by [@mateusjunges](https://github.com/mateusjunges) in [#25](https://github.com/laravel-kafka/go/pull/25)
+* Send a pending batch early when `kafka.PublishSync` joins earlier messages on the same topic and no other topic is queued on the main client. Resume normal batching if more messages for that topic arrive during the flush, so repeated calls to `kafka.PublishSync` don't keep interrupting a busy publisher, by [@mateusjunges](https://github.com/mateusjunges) in [#26](https://github.com/laravel-kafka/go/pull/26)
+
 ##[2026-12-11 v0.2.0](https://github.com/laravel-kafka/go/compare/v0.1.0...v0.2.0)
 * Make `StopAfterMessages`, `StopAfter` and the `--max-messages` and `--max-time` options of `kafka:consume` fail for a limit below 1 message or a time that isn't positive, instead of stopping before handling anything or silently ignoring it, and count the message limit and `ConsumedMessagesCount` again on each call to `Consume` by [@mateusjunges](https://github.com/mateusjunges) in [#5](https://github.com/laravel-kafka/go/pull/5)
 * Replace the `Retries` field of `ConsumerOptions` with `Tries`, which counts every attempt including the first one like the `Tries` of queued jobs, so a consumer with `Retries: 3` now sets `Tries: 4` by [@mateusjunges](https://github.com/mateusjunges) in [#6](https://github.com/laravel-kafka/go/pull/6)
