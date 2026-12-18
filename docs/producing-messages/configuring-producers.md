@@ -21,7 +21,7 @@ kafka.New(func(cfg *kafka.Config, env *config.Env) {
 
 Leave `linger.ms` and its alias `queue.buffering.max.ms` unset to let `Publish` batch messages and [`PublishSync` send immediately](/producing-messages/producing-messages#synchronous-publishing). Setting either option explicitly applies that delay to both methods. Transactions always use a single client.
 
-The Go client rejects `delivery.report.only.error=true` because a synchronous send needs a report even when it succeeds. Setting `go.delivery.reports=false` disables asynchronous delivery reports and their callbacks and events. Both methods then use the same client, and `PublishSync` still receives its own acknowledgment.
+The producer rejects `delivery.report.only.error=true` and `go.delivery.reports=false`. Both can discard the acknowledgment a synchronous send needs when it shares a batch with asynchronous sends.
 
 To enable debug mode while developing your application, set the `debug` option:
 

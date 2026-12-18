@@ -36,6 +36,9 @@ type Producer struct {
 	synchronous *connection
 	// Both clients share the topic queues until their deliveries complete.
 	queues *topicQueues
+	// The immediate client releases the topic before notifying the sender.
+	// A MessagePublished listener may itself enqueue another message.
+	receipts chan ckafka.Event
 	// Once Client is exposed, raw sends may also be in the client's queue.
 	exposed atomic.Bool
 	// ctx carries the application to the events dispatched from librdkafka's
@@ -101,14 +104,16 @@ type LogEvent struct {
 func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 	cfg := conn.config
 	configMap := toConfigMap(cfg.producerOptions())
-	// The Go client reads these options as booleans. Passing strings can
-	// bypass its rejection of delivery.report.only.error, leaving a sync
-	// send waiting forever for a successful report.
-	for _, key := range []string{"delivery.report.only.error", "go.delivery.reports"} {
+	// The Go client can skip the rest of a batch when reports are disabled,
+	// including acknowledgments destined for a private delivery channel.
+	for key, required := range map[string]bool{"delivery.report.only.error": false, "go.delivery.reports": true} {
 		if value, ok := configMap[key].(string); ok {
 			enabled, err := strconv.ParseBool(value)
 			if err != nil {
 				return nil, fmt.Errorf("kafka: invalid %s for the %q connection: %w", key, conn.name, err)
+			}
+			if enabled != required {
+				return nil, fmt.Errorf("kafka: %s=%t disables delivery reports needed by the %q connection", key, enabled, conn.name)
 			}
 			configMap[key] = enabled
 		}
@@ -144,10 +149,13 @@ func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 		done:          make(chan struct{}),
 	}
 	// Keep one client for transactions, explicit batching settings and
-	// connection-wide statistics. Routing needs every delivery report.
+	// connection-wide statistics.
 	stats := configMap["statistics.interval.ms"]
-	if !p.transactional && configMap["linger.ms"] == nil && configMap["queue.buffering.max.ms"] == nil &&
-		(stats == nil || stats == "0") && configMap["go.delivery.reports"] != false {
+	if conn.queues != nil {
+		p.receipts = make(chan ckafka.Event)
+		go p.handleReceipts()
+	} else if !p.transactional && configMap["linger.ms"] == nil && configMap["queue.buffering.max.ms"] == nil &&
+		(stats == nil || stats == "0") {
 		p.queues = &topicQueues{topics: make(map[string]topicQueue)}
 		p.synchronous = &connection{name: conn.name, config: cfg, idKey: conn.idKey, queues: p.queues}
 	}
@@ -267,18 +275,16 @@ func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer
 
 		return p.report(report, true)
 	case <-ctx.Done():
-		// Canceling the wait does not cancel the send. Keep later messages
-		// on its queue until Kafka reports the outcome.
-		if p.queues != nil {
-			go func() {
-				select {
-				case event := <-delivery:
-					report, _ := event.(*ckafka.Message)
-					_ = p.report(report, false)
-				case <-p.done:
-				}
-			}()
-		}
+		// Canceling the wait does not cancel the send. Report its outcome
+		// in the background just like an asynchronous send.
+		go func() {
+			select {
+			case event := <-delivery:
+				report, _ := event.(*ckafka.Message)
+				_ = p.report(report, false)
+			case <-p.done:
+			}
+		}()
 		return ctx.Err()
 	}
 }
@@ -326,56 +332,98 @@ func (p *Producer) produce(ctx context.Context, message *Message, serializer Ser
 // publishedID distinguishes our reports from messages sent through Client.
 type publishedID string
 
-// enqueue keeps outstanding messages on a topic together, even when a
-// caller stops waiting for a synchronous delivery.
+// enqueue keeps asynchronous traffic on the batching client. The first
+// caller switching a topic back to it waits for earlier immediate sends.
+// Subsequent sends join that queue, so a busy topic cannot starve the switch.
 func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
-	p.usage.RLock()
-	defer p.usage.RUnlock()
-	if p.closed || p.client.IsClosed() {
-		return p.errClosed()
-	}
-
 	if p.synchronous == nil {
 		return p.send(ctx, record, delivery)
 	}
+	if delivery != nil {
+		if handled, err := p.tryImmediate(ctx, record, delivery); handled {
+			return err
+		}
+	}
 
 	topic := topicOf(record.TopicPartition)
-	// Raw sends can use private delivery channels, so only bypass the
-	// exposed client when its entire queue is empty.
-	immediate := delivery != nil && (!p.exposed.Load() || p.client.Len() == 0)
-	var err error
-	if p.queues.reserve(topic, immediate) {
-		err = p.sendImmediate(ctx, record, delivery)
-	} else {
-		err = p.send(ctx, record, delivery)
+	if drained := p.queues.reserveMain(topic); drained != nil {
+		select {
+		case <-drained:
+		case <-ctx.Done():
+			p.queues.release(topic, false)
+			return ctx.Err()
+		case <-p.done:
+			p.queues.release(topic, false)
+			return p.errClosed()
+		}
 	}
+	err := p.send(ctx, record, delivery)
 	if err != nil {
-		p.queues.release(topic)
+		p.queues.release(topic, false)
 	}
 
 	return err
 }
 
-// A concurrent sender can replace the sync client between lookup and
-// enqueue. Retry once if the retired client refused the message.
-func (p *Producer) sendImmediate(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
-	var err error
+// tryImmediate returns false when the main client should take the message.
+// A failed reservation is released before joining the main queue, so even
+// concurrent callers can fall back if the second client cannot start.
+func (p *Producer) tryImmediate(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) (bool, error) {
+	p.usage.RLock()
+	defer p.usage.RUnlock()
+	if p.closed || p.client.IsClosed() {
+		return true, p.errClosed()
+	}
+
+	topic := topicOf(record.TopicPartition)
+	// Raw sends can have private delivery channels. Only bypass the
+	// exposed client when its entire queue is empty.
+	if (p.exposed.Load() && p.client.Len() != 0) || !p.queues.reserveImmediate(topic) {
+		return false, nil
+	}
+	id := record.Opaque.(publishedID)
+	record.Opaque = syncReceipt{id: string(id), delivery: delivery}
 	for range 2 {
-		var producer *Producer
-		producer, err = p.synchronous.producer(p.ctx)
+		producer, err := p.synchronous.producer(p.ctx)
 		if err != nil {
 			break
 		}
-		err = producer.enqueue(ctx, record, delivery)
-		if err == nil || ctx.Err() != nil || !producer.replaceable() {
-			return err
+		err = producer.send(ctx, record, producer.receipts)
+		if err == nil {
+			return true, nil
+		}
+		// A concurrent sender may have replaced this client since lookup.
+		if ctx.Err() != nil || !producer.replaceable() {
+			p.queues.release(topic, true)
+			return true, err
 		}
 	}
-	if !p.queues.fallback(topicOf(record.TopicPartition)) {
-		return err
-	}
+	p.queues.release(topic, true)
+	record.Opaque = id
 
-	return p.send(ctx, record, delivery)
+	return false, nil
+}
+
+type syncReceipt struct {
+	id       string
+	delivery chan ckafka.Event
+}
+
+// Release the topic independently of the caller, which may be waiting for
+// another send from a MessagePublished listener or may have canceled.
+func (p *Producer) handleReceipts() {
+	for {
+		select {
+		case event := <-p.receipts:
+			message := event.(*ckafka.Message)
+			receipt := message.Opaque.(syncReceipt)
+			p.queues.release(topicOf(message.TopicPartition), true)
+			message.Opaque = receipt.id
+			receipt.delivery <- message
+		case <-p.done:
+			return
+		}
+	}
 }
 
 type topicQueues struct {
@@ -384,44 +432,51 @@ type topicQueues struct {
 }
 
 type topicQueue struct {
-	immediate bool
-	pending   int
+	main      int
+	immediate int
+	drained   chan struct{}
 }
 
-// The first message selects the client until the last report arrives.
-func (q *topicQueues) reserve(topic string, immediate bool) bool {
+func (q *topicQueues) reserveImmediate(topic string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	queue := q.topics[topic]
-	if queue.pending == 0 {
-		queue.immediate = immediate
-	}
-	queue.pending++
-	q.topics[topic] = queue
-
-	return queue.immediate
-}
-
-// Fall back to the main client only if no other message could be overtaken.
-func (q *topicQueues) fallback(topic string) bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	queue := q.topics[topic]
-	if queue.pending != 1 {
+	if queue.main != 0 {
 		return false
 	}
-	queue.immediate = false
+	queue.immediate++
 	q.topics[topic] = queue
 
 	return true
 }
 
-func (q *topicQueues) release(topic string) {
+func (q *topicQueues) reserveMain(topic string) <-chan struct{} {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	queue := q.topics[topic]
-	queue.pending--
-	if queue.pending == 0 {
+	queue.main++
+	if queue.immediate > 0 && queue.drained == nil {
+		queue.drained = make(chan struct{})
+	}
+	q.topics[topic] = queue
+
+	return queue.drained
+}
+
+func (q *topicQueues) release(topic string, immediate bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	queue := q.topics[topic]
+	if immediate {
+		queue.immediate--
+		if queue.immediate == 0 && queue.drained != nil {
+			close(queue.drained)
+			queue.drained = nil
+		}
+	} else {
+		queue.main--
+	}
+	if queue.immediate == 0 && queue.main == 0 {
 		delete(q.topics, topic)
 	} else {
 		q.topics[topic] = queue
@@ -430,6 +485,12 @@ func (q *topicQueues) release(topic string) {
 
 // send waits for space when librdkafka's queue is full.
 func (p *Producer) send(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
+	p.usage.RLock()
+	defer p.usage.RUnlock()
+	if p.closed || p.client.IsClosed() {
+		return p.errClosed()
+	}
+
 	for {
 		err := p.client.Produce(record, delivery)
 		if err == nil {
@@ -557,7 +618,7 @@ func (p *Producer) report(message *ckafka.Message, returned bool) error {
 	if published, ok := message.Opaque.(publishedID); ok {
 		id = string(published)
 		if p.queues != nil {
-			p.queues.release(topicOf(message.TopicPartition))
+			p.queues.release(topicOf(message.TopicPartition), false)
 		}
 	}
 	report := DeliveryReport{

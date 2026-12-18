@@ -35,7 +35,6 @@ func TestProducerOptionsThatRequireOneClient(t *testing.T) {
 		{"queue.buffering.max.ms", 15},
 		{"transactional.id", "payments"},
 		{"statistics.interval.ms", time.Second},
-		{"go.delivery.reports", false},
 	} {
 		for _, shared := range []bool{false, true} {
 			cfg := NewConnectionConfig(cluster.BootstrapServers())
@@ -60,26 +59,45 @@ func TestProducerOptionsThatRequireOneClient(t *testing.T) {
 func TestSuccessReportsCannotBeSuppressedForSyncSends(t *testing.T) {
 	cluster := producerCluster(t)
 	ctx := laraveltest.New(t, laravel.Options{}).Context()
-	cfg := NewConnectionConfig(cluster.BootstrapServers())
-	cfg.Producer.Options["delivery.report.only.error"] = true
-	conn := &connection{name: "orders", config: &cfg}
-	if p, err := conn.producer(ctx); err == nil {
-		p.close()
-		t.Fatal("created a producer that can never acknowledge a successful sync send")
+	for key, value := range map[string]bool{"delivery.report.only.error": true, "go.delivery.reports": false} {
+		cfg := NewConnectionConfig(cluster.BootstrapServers())
+		cfg.Producer.Options[key] = value
+		conn := &connection{name: "orders", config: &cfg}
+		if p, err := conn.producer(ctx); err == nil {
+			p.close()
+			t.Fatalf("%s=%t can discard sync acknowledgments in a mixed batch", key, value)
+		}
 	}
+}
 
-	// Disabling forwarding to Events still allows private delivery channels.
-	delete(cfg.Producer.Options, "delivery.report.only.error")
-	cfg.Producer.Options["go.delivery.reports"] = false
+func TestCanceledSyncSendStillReportsDeliveryWithOneClient(t *testing.T) {
+	cluster := producerCluster(t)
+	ctx := laraveltest.New(t, laravel.Options{}).Context()
+	cfg := NewConnectionConfig(cluster.BootstrapServers())
+	cfg.Producer.Options["linger.ms"] = 50
+	reports := make(chan DeliveryReport, 1)
+	cfg.OnDeliveryReport = func(_ context.Context, report DeliveryReport) {
+		reports <- report
+	}
+	conn := &connection{name: "orders", config: &cfg}
 	p, err := conn.producer(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.close)
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := p.ProduceSync(ctx, NewMessage().OnTopic("orders"), nil); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	message := NewMessage().OnTopic("orders")
+	if err := p.ProduceSync(ctx, message, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want cancellation", err)
+	}
+	select {
+	case report := <-reports:
+		if report.Err != nil || report.MessageID != message.ID() {
+			t.Fatalf("unexpected report %+v", report)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing report after cancellation")
 	}
 }
 
@@ -97,11 +115,47 @@ func TestSyncSendFallsBackIfTheSecondClientCannotStart(t *testing.T) {
 	broken.Producer.Options["invalid.option"] = true
 	p.synchronous.config = &broken
 
-	if err := p.ProduceSync(ctx, NewMessage().OnTopic("orders"), nil); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var senders sync.WaitGroup
+	for range 8 {
+		senders.Go(func() {
+			if err := p.ProduceSync(ctx, NewMessage().OnTopic("orders"), nil); err != nil {
+				t.Error(err)
+			}
+		})
 	}
+	senders.Wait()
 	if p.synchronous.client != nil {
 		t.Fatal("expected the main client to deliver the message")
+	}
+}
+
+func TestAsyncTrafficReturnsToBatchingAfterAnImmediateSend(t *testing.T) {
+	queues := topicQueues{topics: make(map[string]topicQueue)}
+	if !queues.reserveImmediate("orders") {
+		t.Fatal("expected an immediate send on an idle topic")
+	}
+	drained := queues.reserveMain("orders")
+	if drained == nil || queues.reserveImmediate("orders") {
+		t.Fatal("new sends should queue behind the switch to batching")
+	}
+	if queues.reserveMain("invoices") != nil {
+		t.Fatal("an unrelated topic waited for orders")
+	}
+	queues.release("orders", true)
+	select {
+	case <-drained:
+	default:
+		t.Fatal("async send still blocked after the immediate delivery")
+	}
+	if queues.reserveMain("orders") != nil || queues.reserveImmediate("orders") {
+		t.Fatal("ongoing traffic should stay on the batching client")
+	}
+	queues.release("orders", false)
+	queues.release("orders", false)
+	if !queues.reserveImmediate("orders") {
+		t.Fatal("idle topic did not allow immediate sends again")
 	}
 }
 

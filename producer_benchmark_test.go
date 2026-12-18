@@ -2,6 +2,7 @@ package kafka_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -30,11 +31,13 @@ func BenchmarkPublish(b *testing.B) {
 		linger    string
 		flushEach bool
 		syncTopic string
+		afterSync bool
 	}{
 		{name: "sync/default", publish: kafka.PublishSync},
 		{name: "sync/linger=5", publish: kafka.PublishSync, linger: "5"},
 		{name: "sync/linger=0", publish: kafka.PublishSync, linger: "0"},
 		{name: "async/default", publish: kafka.Publish},
+		{name: "async/after-sync", publish: kafka.Publish, afterSync: true},
 		{name: "async/linger=0", publish: kafka.Publish, linger: "0"},
 		{name: "mixed/same-topic", publish: kafka.Publish, syncTopic: topic},
 		{name: "mixed/separate-topics", publish: kafka.Publish, syncTopic: other},
@@ -46,6 +49,7 @@ func BenchmarkPublish(b *testing.B) {
 			if test.syncTopic != "" {
 				want++ // Warm both clients.
 			}
+			warm := make(chan struct{})
 			done := make(chan struct{})
 			client := newApp(b, func(cfg *kafka.Config) {
 				conn := cfg.Connections[cfg.Default]
@@ -57,7 +61,13 @@ func BenchmarkPublish(b *testing.B) {
 					if report.Err != nil {
 						b.Error(report.Err)
 					}
-					if reports.Add(1) == want {
+					if test.afterSync && report.MessageID == "in-flight" {
+						return
+					}
+					switch reports.Add(1) {
+					case 1:
+						close(warm)
+					case want:
 						close(done)
 					}
 				}
@@ -77,12 +87,27 @@ func BenchmarkPublish(b *testing.B) {
 			if err := kafka.Flush(ctx); err != nil {
 				b.Fatal(err)
 			}
+			select {
+			case <-warm:
+			case <-time.After(10 * time.Second):
+				b.Fatal("missing warmup report")
+			}
 			if test.syncTopic != "" {
 				if err := kafka.PublishSync(test.syncTopic).WithBody("warmup").Send(ctx); err != nil {
 					b.Fatal(err)
 				}
 			}
 			payload := strings.Repeat("x", 256)
+			if test.afterSync {
+				// Start the burst while an earlier synchronous send is in flight.
+				// Its report is outside the measured batch.
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				err := kafka.PublishSync(topic).WithMessage(kafka.NewMessage().WithID("in-flight")).Send(canceled)
+				if err != nil && !errors.Is(err, context.Canceled) {
+					b.Fatal(err)
+				}
+			}
 			b.ResetTimer()
 			for i := range b.N {
 				key := strconv.Itoa(i)
