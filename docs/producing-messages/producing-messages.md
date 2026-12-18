@@ -63,7 +63,9 @@ The error is yours to handle: unlike the messages queued with `kafka.Publish`, a
 
 By default, `PublishSync` skips the wait for a batch to fill. The first synchronous send that can go out immediately opens a second Kafka client with `linger.ms` set to zero. The connection reuses it for later sends. `Publish` batches messages on the main client.
 
-If a batch is pending on the same topic, `PublishSync` joins that batch to preserve order. When no other topics are queued, it asks the producer to send the batch early. The flush applies to the whole client, so messages arriving during it can also go out early. After you access `Producer.Client()`, the package skips this early flush because the raw client can queue messages on other topics.
+If a batch is pending on the same topic, `PublishSync` joins that batch to preserve order. When no other topics are queued, it can ask the producer to send the batch early. The flush applies to the whole client, so messages arriving during it can also go out early. If more messages for the same topic arrive during the flush, the producer resumes normal batching until that topic drains. This keeps concurrent calls to `PublishSync` from continually interrupting a busy publisher.
+
+After you access `Producer.Client()`, the package skips this early flush because the raw client can queue messages on other topics. Delivery callbacks can run out of order. Use the partition and offset to determine the order of messages in Kafka.
 
 In the other direction, `Publish` waits for earlier synchronous sends on that topic to finish before queuing its message. This can happen when another goroutine is publishing or a canceled wait left a message in flight. Use a context deadline to bound the wait. Other topics can still batch as usual.
 

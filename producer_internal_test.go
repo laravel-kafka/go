@@ -160,35 +160,90 @@ func TestAsyncTrafficReturnsToBatchingAfterAnImmediateSend(t *testing.T) {
 }
 
 func TestOnlyThePendingBatchOnTheSyncTopicCanFlushEarly(t *testing.T) {
-	ctx := context.Background()
-	p := &Producer{synchronous: &connection{}, queues: &topicQueues{topics: make(map[string]topicQueue)}}
-	p.queues.reserveMain("orders")
-	if p.canFlushBatch(ctx, "orders") {
-		t.Fatal("the sync send did not join an earlier batch")
+	cluster := producerCluster(t)
+	if err := cluster.CreateTopic("orders", 1, 1); err != nil {
+		t.Fatal(err)
 	}
-	p.queues.reserveMain("orders")
-	if !p.canFlushBatch(ctx, "orders") {
-		t.Fatal("expected the sync send to start the pending batch")
+	cfg := NewConnectionConfig(cluster.BootstrapServers())
+	conn := &connection{name: "orders", config: &cfg}
+	ctx, cancel := context.WithTimeout(laraveltest.New(t, laravel.Options{}).Context(), 5*time.Second)
+	defer cancel()
+	p, err := conn.producer(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(p.close)
+
+	flush := p.flushBatch
+	calls := 0
+	p.flushBatch = func(timeout int) int {
+		calls++
+		if timeout < 2 {
+			t.Error("the poll is too short to start a native flush")
+		}
+		// A concurrent send should join this flush and leave subsequent
+		// traffic batching normally until the queue drains.
+		if calls == 1 {
+			p.queues.reserveMain("orders")
+			p.tryFlushBatch(ctx, "orders")
+			p.queues.release("orders", false)
+		}
+
+		return flush(timeout)
+	}
+	send := func(want int) {
+		t.Helper()
+		if err := p.ProduceSync(ctx, NewMessage().OnTopic("orders"), nil); err != nil {
+			t.Fatal(err)
+		}
+		if calls != want {
+			t.Fatalf("got %d early flushes, want %d", calls, want)
+		}
+	}
+	send(0)
+	// Hold reservations so delivery timing cannot change which topics
+	// have earlier messages queued when ProduceSync runs.
+	p.queues.reserveMain("orders")
 	p.queues.reserveMain("invoices")
-	if p.canFlushBatch(ctx, "orders") {
-		t.Fatal("a producer-wide flush would interrupt the invoices batch")
-	}
+	send(0)
 	p.queues.release("invoices", false)
-	canceled, cancel := context.WithCancel(ctx)
-	cancel()
-	if p.canFlushBatch(canceled, "orders") {
-		t.Fatal("a canceled caller should skip the poll")
-	}
-	short, stop := context.WithTimeout(ctx, time.Millisecond)
-	defer stop()
-	if p.canFlushBatch(short, "orders") {
-		t.Fatal("the caller has less time than the poll needs")
-	}
+	send(1)
+	send(1)
+	p.queues.release("orders", false)
+	p.queues.reserveMain("orders")
+	send(2)
+	p.queues.release("orders", false)
 	p.Client()
-	if p.canFlushBatch(ctx, "orders") {
-		t.Fatal("the raw client could have queued untracked messages")
+	p.queues.reserveMain("orders")
+	send(2)
+	p.queues.release("orders", false)
+}
+
+func TestEarlyFlushNeedsTimeAndSpaceForReports(t *testing.T) {
+	cluster := producerCluster(t)
+	client, err := ckafka.NewProducer(&ckafka.ConfigMap{
+		"bootstrap.servers":      cluster.BootstrapServers(),
+		"go.events.channel.size": 2,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(client.Close)
+	p := &Producer{client: client, queues: &topicQueues{topics: make(map[string]topicQueue)}}
+	p.flushBatch = func(int) int {
+		t.Fatal("unexpected early flush")
+		return 0
+	}
+	p.queues.reserveMain("orders")
+	p.queues.reserveMain("orders")
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	p.tryFlushBatch(canceled, "orders")
+	short, stop := context.WithTimeout(context.Background(), time.Millisecond)
+	defer stop()
+	p.tryFlushBatch(short, "orders")
+	p.queues.reserveMain("orders")
+	p.tryFlushBatch(context.Background(), "orders")
 }
 
 func TestPublishedListenerCanEnqueueOnTheSameTopic(t *testing.T) {
