@@ -36,6 +36,8 @@ type Producer struct {
 	synchronous *connection
 	// Both clients share the topic queues until their deliveries complete.
 	queues *topicQueues
+	// Only the main client with default batching can start a batch early.
+	flushBatch func(int) int
 	// The immediate client releases the topic before notifying the sender.
 	// A MessagePublished listener may itself enqueue another message.
 	receipts  chan ckafka.Event
@@ -161,6 +163,7 @@ func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
 		(stats == nil || stats == "0") {
 		p.queues = &topicQueues{topics: make(map[string]topicQueue)}
 		p.synchronous = &connection{name: conn.name, config: cfg, idKey: conn.idKey, queues: p.queues}
+		p.flushBatch = client.Flush
 	}
 	var handlers sync.WaitGroup
 	handlers.Go(p.handleEvents)
@@ -270,7 +273,8 @@ func (p *Producer) Produce(ctx context.Context, message *Message, serializer Ser
 }
 
 // ProduceSync waits for Kafka to acknowledge message. By default it skips
-// the batching delay unless earlier messages are queued for the same topic.
+// the batching delay or joins an earlier batch on the same topic. It can
+// start that batch early when no other topics are queued on the main client.
 // Transactions, explicit linger settings and statistics use the main client.
 func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer Serializer) error {
 	delivery := make(chan ckafka.Event, 1)
@@ -458,14 +462,17 @@ func (p *Producer) forget(receipt *syncReceipt) {
 }
 
 type topicQueues struct {
-	mu     sync.Mutex
-	topics map[string]topicQueue
+	mu         sync.Mutex
+	topics     map[string]topicQueue
+	mainTopics int // Topics with messages on the batching client.
+	flushing   string
 }
 
 type topicQueue struct {
 	main      int
 	immediate int
 	drained   chan struct{}
+	busy      bool
 }
 
 func (q *topicQueues) reserveImmediate(topic string) bool {
@@ -485,7 +492,15 @@ func (q *topicQueues) reserveMain(topic string) <-chan struct{} {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	queue := q.topics[topic]
+	if queue.main == 0 {
+		q.mainTopics++
+	}
 	queue.main++
+	// If new sends arrive during an early flush, let this topic batch
+	// normally until it drains. Repeated flushes would defeat linger.
+	if q.flushing == topic {
+		queue.busy = true
+	}
 	if queue.immediate > 0 && queue.drained == nil {
 		queue.drained = make(chan struct{})
 	}
@@ -506,12 +521,52 @@ func (q *topicQueues) release(topic string, immediate bool) {
 		}
 	} else {
 		queue.main--
+		if queue.main == 0 {
+			q.mainTopics--
+		}
 	}
 	if queue.immediate == 0 && queue.main == 0 {
 		delete(q.topics, topic)
 	} else {
 		q.topics[topic] = queue
 	}
+}
+
+// The Go client rounds the remaining timeout down to whole milliseconds.
+// A 2 ms timeout gives the native flush about 1 ms. If the broker thread
+// misses that window, normal batching continues. Polling for events can
+// take longer than the requested timeout.
+const batchPoll = 2 * time.Millisecond
+
+// Flush affects the whole client. Only start a batch early when the sync
+// send joined earlier messages and no other topic is waiting to batch.
+// Once Client is exposed, raw sends can bypass our topic counts.
+func (p *Producer) tryFlushBatch(ctx context.Context, topic string) {
+	if p.flushBatch == nil || p.exposed.Load() || ctx.Err() != nil {
+		return
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < batchPoll {
+		return
+	}
+	q := p.queues
+	q.mu.Lock()
+	queue := q.topics[topic]
+	// Polling also forwards reports to Events. Leave room for the
+	// outstanding messages if a listener is slow to drain the channel.
+	events := p.client.Events()
+	if q.mainTopics != 1 || queue.main < 2 || queue.busy || q.flushing != "" ||
+		queue.main > cap(events)-len(events) {
+		q.mu.Unlock()
+		return
+	}
+	q.flushing = topic
+	q.mu.Unlock()
+
+	p.flushBatch(int(batchPoll.Milliseconds()))
+
+	q.mu.Lock()
+	q.flushing = ""
+	q.mu.Unlock()
 }
 
 // send waits for space when librdkafka's queue is full.
@@ -536,6 +591,10 @@ func (p *Producer) send(ctx context.Context, record *ckafka.Message, delivery ch
 	for {
 		err := p.client.Produce(record, delivery)
 		if err == nil {
+			if delivery != nil {
+				// The private report determines success even if the poll times out.
+				p.tryFlushBatch(ctx, topicOf(record.TopicPartition))
+			}
 			return nil
 		}
 		var kafkaErr ckafka.Error

@@ -63,7 +63,11 @@ The error is yours to handle: unlike the messages queued with `kafka.Publish`, a
 
 By default, `PublishSync` skips the wait for a batch to fill. The first synchronous send that can go out immediately opens a second Kafka client with `linger.ms` set to zero. The connection reuses it for later sends. `Publish` batches messages on the main client.
 
-If a batch is pending on the same topic, `PublishSync` joins that batch. In the other direction, `Publish` waits for earlier synchronous sends on that topic to finish before queuing its message. This can happen when another goroutine is publishing or a canceled wait left a message in flight. Use a context deadline to bound the wait. Other topics can still batch as usual.
+If a batch is pending on the same topic, `PublishSync` joins that batch to preserve order. When no other topics are queued on the main client, it can ask the producer to send the batch early. The flush applies to the whole client, so messages arriving during it can also go out early. The flush and the background poller can both forward reports, so `MessageDelivered` events can arrive out of order. Use the partition and offset to determine the order of messages in Kafka.
+
+If more messages for the same topic arrive during the flush, the producer resumes normal batching until that topic drains. This keeps concurrent calls to `PublishSync` from continually interrupting a busy publisher. After you access `Producer.Client()`, the package skips the early flush because the raw client can queue messages on other topics.
+
+In the other direction, `Publish` waits for earlier synchronous sends on that topic to finish before queuing its message. This can happen when another goroutine is publishing or a canceled wait left a message in flight. Use a context deadline to bound the wait. Other topics can still batch as usual.
 
 Canceling the wait for a synchronous delivery does not cancel the message. The producer reports its outcome in the background. If order matters, use the same key and wait for each `Send` to return successfully before starting the next one.
 
