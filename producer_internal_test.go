@@ -113,6 +113,11 @@ func TestSyncClientIsLazySharedAndReplacedIndependently(t *testing.T) {
 	ctx := laraveltest.New(t, laravel.Options{}).Context()
 	cfg := NewConnectionConfig(cluster.BootstrapServers())
 	cfg.OnError = func(context.Context, error) {}
+	delivered := make(chan struct{})
+	var firstReport sync.Once
+	cfg.OnDeliveryReport = func(context.Context, DeliveryReport) {
+		firstReport.Do(func() { close(delivered) })
+	}
 	conn := &connection{name: "default", config: &cfg, idKey: defaultMessageIDKey}
 	p, err := conn.producer(ctx)
 	if err != nil {
@@ -126,6 +131,13 @@ func TestSyncClientIsLazySharedAndReplacedIndependently(t *testing.T) {
 	}
 	if err := p.Flush(ctx); err != nil {
 		t.Fatal(err)
+	}
+	// Flush can finish while the last report is still being handled. Wait
+	// for the topic to be free before testing the first immediate send.
+	select {
+	case <-delivered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing delivery report for the queued message")
 	}
 	if p.synchronous == nil || p.synchronous.client != nil {
 		t.Fatal("expected the sync client to be available but unopened")
