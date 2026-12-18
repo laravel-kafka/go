@@ -270,7 +270,8 @@ func (p *Producer) Produce(ctx context.Context, message *Message, serializer Ser
 }
 
 // ProduceSync waits for Kafka to acknowledge message. By default it skips
-// the batching delay unless earlier messages are queued for the same topic.
+// the batching delay or joins an earlier batch on the same topic and asks
+// the producer to send it early when no other topics are queued.
 // Transactions, explicit linger settings and statistics use the main client.
 func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer Serializer) error {
 	delivery := make(chan ckafka.Event, 1)
@@ -514,6 +515,26 @@ func (q *topicQueues) release(topic string, immediate bool) {
 	}
 }
 
+// The Go client rounds the remaining timeout down to whole milliseconds.
+// Two milliseconds is the shortest timeout that can start a native flush.
+const batchPoll = 2 * time.Millisecond
+
+// Flush affects the whole client. Only start a batch early when the sync
+// send joined earlier messages and no other topic is waiting to batch.
+// Once Client is exposed, raw sends can bypass our topic counts.
+func (p *Producer) canFlushBatch(ctx context.Context, topic string) bool {
+	if p.synchronous == nil || p.exposed.Load() || ctx.Err() != nil {
+		return false
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < batchPoll {
+		return false
+	}
+	p.queues.mu.Lock()
+	defer p.queues.mu.Unlock()
+
+	return len(p.queues.topics) == 1 && p.queues.topics[topic].main > 1
+}
+
 // send waits for space when librdkafka's queue is full.
 func (p *Producer) send(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) (err error) {
 	p.usage.RLock()
@@ -536,6 +557,11 @@ func (p *Producer) send(ctx context.Context, record *ckafka.Message, delivery ch
 	for {
 		err := p.client.Produce(record, delivery)
 		if err == nil {
+			if delivery != nil && p.canFlushBatch(ctx, topicOf(record.TopicPartition)) {
+				// Skip the rest of linger. The private delivery report still
+				// determines success, even if this short poll times out.
+				p.client.Flush(int(batchPoll.Milliseconds()))
+			}
 			return nil
 		}
 		var kafkaErr ckafka.Error

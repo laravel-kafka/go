@@ -99,6 +99,35 @@ func TestSyncMessagesDoNotOvertakeQueuedMessagesWithTheSameKey(t *testing.T) {
 	}
 }
 
+func TestSyncSendWaitsForItsReportWhenTheBatchIsSlow(t *testing.T) {
+	t.Parallel()
+	cluster := newCluster(t, "orders")
+	if err := cluster.mock.SetRoundtripDuration(1, 30*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	client := cluster.app(nil)
+	events := eventtest.New(client, eventtest.Only(kafka.MessageDelivered{}, kafka.PublishingFailed{}))
+	ctx, cancel := context.WithTimeout(client.Context(), 5*time.Second)
+	defer cancel()
+	producer, err := kafka.Use("").Producer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { producer.Client().Close() })
+
+	if err := kafka.Publish("orders").WithKey("42").WithBody("paid").Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	shipped := kafka.PublishSync("orders").WithKey("42").WithBody("shipped")
+	if err := shipped.Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	events.AssertDispatched(func(e kafka.MessageDelivered) bool {
+		return e.MessageID == shipped.Message().ID() && e.Offset == 1
+	})
+	events.AssertDispatchedTimes[kafka.PublishingFailed](0)
+}
+
 func TestTransactionsIncludeSyncMessagesOnAbortAndCommit(t *testing.T) {
 	t.Parallel()
 	cluster := newCluster(t, "payments")

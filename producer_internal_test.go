@@ -159,6 +159,38 @@ func TestAsyncTrafficReturnsToBatchingAfterAnImmediateSend(t *testing.T) {
 	}
 }
 
+func TestOnlyThePendingBatchOnTheSyncTopicCanFlushEarly(t *testing.T) {
+	ctx := context.Background()
+	p := &Producer{synchronous: &connection{}, queues: &topicQueues{topics: make(map[string]topicQueue)}}
+	p.queues.reserveMain("orders")
+	if p.canFlushBatch(ctx, "orders") {
+		t.Fatal("the sync send did not join an earlier batch")
+	}
+	p.queues.reserveMain("orders")
+	if !p.canFlushBatch(ctx, "orders") {
+		t.Fatal("expected the sync send to start the pending batch")
+	}
+	p.queues.reserveMain("invoices")
+	if p.canFlushBatch(ctx, "orders") {
+		t.Fatal("a producer-wide flush would interrupt the invoices batch")
+	}
+	p.queues.release("invoices", false)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if p.canFlushBatch(canceled, "orders") {
+		t.Fatal("a canceled caller should skip the poll")
+	}
+	short, stop := context.WithTimeout(ctx, time.Millisecond)
+	defer stop()
+	if p.canFlushBatch(short, "orders") {
+		t.Fatal("the caller has less time than the poll needs")
+	}
+	p.Client()
+	if p.canFlushBatch(ctx, "orders") {
+		t.Fatal("the raw client could have queued untracked messages")
+	}
+}
+
 func TestPublishedListenerCanEnqueueOnTheSameTopic(t *testing.T) {
 	cluster := producerCluster(t)
 	cfg := NewConnectionConfig(cluster.BootstrapServers())
