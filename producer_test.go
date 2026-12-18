@@ -124,6 +124,39 @@ func TestSyncMessagesThatCantBeDeliveredAreNotLoggedAgain(t *testing.T) {
 	}
 }
 
+func TestFlushingWaitsForASlowDeliveryWithinOneAttempt(t *testing.T) {
+	cluster := newCluster(t, "orders")
+	client := cluster.app(func(cfg *kafka.Config) {
+		conn := cfg.Connections["default"]
+		conn.Producer.FlushRetries = 1
+		conn.Producer.FlushTimeout = time.Second
+		cfg.Connections["default"] = conn
+	})
+	ctx := client.Context()
+	producer, err := kafka.Use("").Producer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(producer.Client().Close)
+
+	if err := kafka.PublishSync("orders").WithBody(1).Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := cluster.mock.SetRoundtripDuration(1, 50*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := kafka.Publish("orders").WithBody(2).Send(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := kafka.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if queued := producer.Client().Len(); queued != 0 {
+		t.Errorf("flush returned with %d messages still queued", queued)
+	}
+}
+
 func TestFlushingFailsWhenMessagesAreStillUndelivered(t *testing.T) {
 	cluster := newCluster(t, "orders")
 	client := cluster.app(func(cfg *kafka.Config) {

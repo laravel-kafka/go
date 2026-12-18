@@ -17,7 +17,7 @@ This function returns a `*kafka.PendingMessage`, which you can use to configure 
 
 Messages are published asynchronously by default. Calling `Send` queues the message on the producer, which delivers it in the background, so your handlers don't wait for Kafka to acknowledge each message.
 
-Every connection has a single producer, created the first time you publish a message and shared by every message published through that connection. Queued messages are flushed, which means the application waits until Kafka acknowledged them, at the following moments:
+Every connection reuses its producer. Queued messages are flushed, which means the application waits until Kafka acknowledged them, at the following moments:
 
 - Every second, through the `kafka:flush` tick, while your server, your queue workers and `kafka:consume` run.
 - When the server, a queue worker or a consumer shuts down, after the requests, jobs and messages in progress finish.
@@ -60,6 +60,12 @@ err := kafka.PublishSync("topic-name").
 ```
 
 The error is yours to handle: unlike the messages queued with `kafka.Publish`, a message `kafka.PublishSync` could not deliver is not logged. The `kafka.MessageDeliveryFailed` event is still dispatched.
+
+By default, `PublishSync` skips the wait for a batch to fill. The first synchronous send that can go out immediately opens a second Kafka client with `linger.ms` set to zero. The connection reuses it for later sends. `Publish` keeps batching messages on the main client.
+
+If you call `Publish` and then `PublishSync` on the same topic while the first message is still queued, the second joins the same queue so it can't pass the first. Batches on other topics can fill as usual. If order matters, use the same key and wait for each `Send` to return successfully before starting the next one. A canceled wait can leave a message in flight.
+
+Transactional connections and connections with an explicit `linger.ms` or `queue.buffering.max.ms` use one client for both calls. Set either option to `5` to use librdkafka's usual 5 ms batching delay for both.
 
 ### Publishing using another connection
 

@@ -25,6 +25,8 @@ You can [find the documentation for this package here](https://laravelkafka.com/
 # Testing
 Run `go test -race ./...` to test this package. The tests run against the mock cluster of librdkafka, so they need no broker.
 
+Run `go test -run '^$' -bench '^BenchmarkPublish$' .` to compare synchronous sends, bulk publishing, mixed traffic and flushing after each message. The benchmark uses the mock cluster by default. To measure against Kafka, set `KAFKA_BENCHMARK_BROKERS` to a test cluster where the benchmark can write to the `laravel-kafka-benchmark` and `laravel-kafka-benchmark-sync` topics.
+
 # Credits
 - [Mateus Junges](https://twitter.com/mateusjungess)
 

@@ -3,7 +3,7 @@ title: Configuring your kafka producer
 weight: 2
 ---
 
-Each connection has a single producer, shared by every message published through that connection. The producer is configured in the connection configuration, in the function you give to `kafka.New` in `bootstrap/app.go`.
+Each connection shares a producer, configured in the function you give to `kafka.New` in `bootstrap/app.go`.
 
 ### Defining configuration options
 
@@ -15,10 +15,11 @@ kafka.New(func(cfg *kafka.Config, env *config.Env) {
 	conn.Options["client.id"] = "my-application"
 	conn.Producer.Options["compression.codec"] = "snappy"
 	conn.Producer.Options["enable.idempotence"] = true
-	conn.Producer.Options["linger.ms"] = 5
 	cfg.Connections["default"] = conn
 }),
 ```
+
+Leave `linger.ms` and its alias `queue.buffering.max.ms` unset to let `Publish` batch messages and [`PublishSync` send immediately](/producing-messages/producing-messages#synchronous-publishing). Setting either option explicitly applies that delay to both methods. Transactions always use a single client.
 
 To enable debug mode while developing your application, set the `debug` option:
 

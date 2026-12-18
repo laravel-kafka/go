@@ -15,9 +15,8 @@ import (
 	ckafka "github.com/confluentinc/confluent-kafka-go/v2/kafka"
 )
 
-// Producer publishes messages to a Kafka cluster. Each connection has a single
-// producer, created on first use and shared by every message published
-// through the connection. Get it with [Connection.Producer].
+// Producer publishes messages to a Kafka cluster. Each connection shares a
+// Producer, created on first use. Get it with [Connection.Producer].
 //
 // After a fatal error, such as being fenced off by a newer producer with the
 // same transactional.id, librdkafka can't use the producer anymore. The
@@ -31,6 +30,16 @@ type Producer struct {
 	idKey      string
 	client     *ckafka.Producer
 	serializer Serializer
+	// synchronous owns the lazily created client for sends that don't wait
+	// for a batch. It has its own fatal error recovery.
+	synchronous *connection
+	// queued tracks the topics with outstanding asynchronous deliveries.
+	// A sync send can bypass batches for other topics without passing an
+	// earlier message for its own partition.
+	queuedMu sync.Mutex
+	queued   map[string]int
+	// Once Client is exposed, raw sends may also be in the client's queue.
+	exposed atomic.Bool
 	// ctx carries the application to the events dispatched from librdkafka's
 	// reports, which arrive after the code that published the message
 	// returned.
@@ -91,14 +100,22 @@ type LogEvent struct {
 	Timestamp time.Time
 }
 
-func newProducer(ctx context.Context, name string, cfg *ConnectionConfig, idKey string) (*Producer, error) {
+func newProducer(ctx context.Context, conn *connection) (*Producer, error) {
+	cfg := conn.config
 	configMap := toConfigMap(cfg.producerOptions())
+	if conn.syncOnly {
+		configMap["linger.ms"] = 0
+		// Sync sends use private delivery channels. Avoid allocating a
+		// second pair of million-entry channels for this client's events.
+		configMap["go.produce.channel.size"] = 0
+		configMap["go.events.channel.size"] = 64
+	}
 	if cfg.OnLog != nil {
 		configMap["go.logs.channel.enable"] = true
 	}
 	client, err := ckafka.NewProducer(&configMap)
 	if err != nil {
-		return nil, fmt.Errorf("kafka: creating the producer of the %q connection: %w", name, err)
+		return nil, fmt.Errorf("kafka: creating the producer of the %q connection: %w", conn.name, err)
 	}
 
 	serializer := cfg.Producer.Serializer
@@ -106,14 +123,20 @@ func newProducer(ctx context.Context, name string, cfg *ConnectionConfig, idKey 
 		serializer = JSONSerializer{}
 	}
 	p := &Producer{
-		connection:    name,
+		connection:    conn.name,
 		config:        cfg,
-		idKey:         idKey,
+		idKey:         conn.idKey,
 		client:        client,
 		serializer:    serializer,
 		transactional: cfg.Transactional(),
 		ctx:           context.WithoutCancel(ctx),
 		done:          make(chan struct{}),
+	}
+	// A transaction must use the client that began it. Respect an explicit
+	// linger setting under either name, including zero.
+	if !p.transactional && configMap["linger.ms"] == nil && configMap["queue.buffering.max.ms"] == nil {
+		p.synchronous = &connection{name: conn.name, config: cfg, idKey: conn.idKey, syncOnly: true}
+		p.queued = make(map[string]int)
 	}
 	var handlers sync.WaitGroup
 	handlers.Go(p.handleEvents)
@@ -122,16 +145,28 @@ func newProducer(ctx context.Context, name string, cfg *ConnectionConfig, idKey 
 	}
 	go func() {
 		handlers.Wait()
+		// Client can also be closed directly. Let any enqueue already
+		// using the producer finish before retiring its sync client.
+		p.transactions.Lock()
+		p.usage.Lock()
+		p.closed = true
+		p.usage.Unlock()
+		p.transactions.Unlock()
+		if p.synchronous != nil {
+			p.synchronous.close()
+		}
 		close(p.done)
 	}()
 
 	return p, nil
 }
 
-// Client returns the confluent-kafka-go producer, for what this package
-// doesn't cover. It is closed once the connection replaces the producer after
-// a fatal error or a stuck transaction.
+// Client returns the main confluent-kafka-go producer used by Produce and
+// transactions. Use [Producer.Flush] to flush both it and any client used
+// for synchronous sends. Both close when the connection replaces the producer.
 func (p *Producer) Client() *ckafka.Producer {
+	p.exposed.Store(true)
+
 	return p.client
 }
 
@@ -154,7 +189,7 @@ func (p *Producer) HasFatalError() bool {
 // replaceable tells whether the connection must replace the producer, after a
 // fatal error, or after a commit or an abort that timed out on every attempt.
 func (p *Producer) replaceable() bool {
-	return p.stuck.Load() || p.HasFatalError()
+	return p.stuck.Load() || p.client.IsClosed() || p.HasFatalError()
 }
 
 // observe records err when it is a fatal error of librdkafka, and returns it.
@@ -180,7 +215,7 @@ func (p *Producer) errClosed() error {
 func (p *Producer) close() {
 	p.transactions.Lock()
 	p.usage.Lock()
-	if !p.closed {
+	if !p.closed && !p.client.IsClosed() {
 		p.closed = true
 		_ = p.client.Purge(ckafka.PurgeQueue | ckafka.PurgeInFlight)
 		timeout := p.config.Producer.FlushTimeout
@@ -204,8 +239,9 @@ func (p *Producer) Produce(ctx context.Context, message *Message, serializer Ser
 	return p.produce(ctx, message, serializer, nil)
 }
 
-// ProduceSync produces message like Produce, and waits until Kafka
-// acknowledges it, returning the reason it could not be delivered otherwise.
+// ProduceSync waits for Kafka to acknowledge message. By default it skips
+// the batching delay unless earlier messages are queued for the same topic.
+// Transactions and explicit linger settings always use the main client.
 func (p *Producer) ProduceSync(ctx context.Context, message *Message, serializer Serializer) error {
 	delivery := make(chan ckafka.Event, 1)
 	if err := p.produce(ctx, message, serializer, delivery); err != nil {
@@ -254,7 +290,7 @@ func (p *Producer) produce(ctx context.Context, message *Message, serializer Ser
 	}
 
 	if err := p.enqueue(ctx, record, delivery); err != nil {
-		return fmt.Errorf("kafka: publishing the message to %s: %w", topic, p.observe(err))
+		return fmt.Errorf("kafka: publishing the message to %s: %w", topic, err)
 	}
 
 	dispatch(ctx, MessagePublished{Message: message, Connection: p.connection})
@@ -262,21 +298,77 @@ func (p *Producer) produce(ctx context.Context, message *Message, serializer Ser
 	return nil
 }
 
-// enqueue queues record on the client. librdkafka refuses messages while its
-// queue is full, so it waits for some of them to be delivered, as the PHP
-// package blocks.
+// enqueue keeps a sync send behind earlier queued messages on its topic.
+// With no batch to join, the sync client can send it immediately.
 func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
 	p.usage.RLock()
 	defer p.usage.RUnlock()
-	if p.closed {
+	if p.closed || p.client.IsClosed() {
 		return p.errClosed()
 	}
 
+	if p.synchronous == nil {
+		return p.send(ctx, record, delivery)
+	}
+
+	topic := topicOf(record.TopicPartition)
+	if delivery == nil {
+		p.queuedMu.Lock()
+		p.queued[topic]++
+		p.queuedMu.Unlock()
+		err := p.send(ctx, record, nil)
+		if err != nil {
+			p.dequeued(record)
+		}
+
+		return err
+	}
+
+	if !p.hasQueued(topic) {
+		producer, err := p.synchronous.producer(p.ctx)
+		if err != nil {
+			return err
+		}
+
+		return producer.enqueue(ctx, record, delivery)
+	}
+
+	return p.send(ctx, record, delivery)
+}
+
+func (p *Producer) hasQueued(topic string) bool {
+	// Raw sends can use their own delivery channels, so we can't track
+	// them by topic. Wait for the whole queue to clear in that case.
+	if p.exposed.Load() {
+		return p.client.Len() != 0
+	}
+	p.queuedMu.Lock()
+	defer p.queuedMu.Unlock()
+
+	return p.queued[topic] != 0
+}
+
+func (p *Producer) dequeued(record *ckafka.Message) {
+	topic := topicOf(record.TopicPartition)
+	p.queuedMu.Lock()
+	defer p.queuedMu.Unlock()
+	if p.queued[topic] <= 1 {
+		delete(p.queued, topic)
+	} else {
+		p.queued[topic]--
+	}
+}
+
+// send waits for space when librdkafka's queue is full.
+func (p *Producer) send(ctx context.Context, record *ckafka.Message, delivery chan ckafka.Event) error {
 	for {
 		err := p.client.Produce(record, delivery)
+		if err == nil {
+			return nil
+		}
 		var kafkaErr ckafka.Error
 		if !errors.As(err, &kafkaErr) || kafkaErr.Code() != ckafka.ErrQueueFull {
-			return err
+			return p.observe(err)
 		}
 		p.client.Flush(100)
 		if ctx.Err() != nil {
@@ -287,6 +379,10 @@ func (p *Producer) enqueue(ctx context.Context, record *ckafka.Message, delivery
 
 // headers returns the headers of message, with its id, in a stable order.
 func (p *Producer) headers(message *Message) []ckafka.Header {
+	if len(message.headers) == 0 && message.ID() != "" {
+		return []ckafka.Header{{Key: p.idKey, Value: []byte(message.ID())}}
+	}
+
 	headers := message.Headers()
 	if _, ok := headers[p.idKey]; !ok && message.ID() != "" {
 		headers[p.idKey] = message.ID()
@@ -305,20 +401,21 @@ func (p *Producer) headers(message *Message) []ckafka.Header {
 // messages are still undelivered, it dispatches [PublishingFailed] and
 // returns a [*CouldNotPublishError].
 func (p *Producer) Flush(ctx context.Context) error {
-	p.usage.RLock()
-	defer p.usage.RUnlock()
-	// Closing the producer handles the delivery reports of its messages.
-	if p.closed || p.client.Len() == 0 {
-		return nil
-	}
-
 	retries := max(p.config.Producer.FlushRetries, 1)
 	timeout := p.config.Producer.FlushTimeout
 	if timeout <= 0 {
 		timeout = time.Second
 	}
 	for attempt := 1; ; attempt++ {
-		undelivered := p.client.Flush(int(timeout.Milliseconds()))
+		started := time.Now()
+		undelivered := p.flushAttempt(timeout)
+		// Canceling a synchronous wait can leave a delivery in flight.
+		// Both clients share the connection's timeout and retry budget.
+		if p.synchronous != nil {
+			if client := p.synchronous.activeProducer(); client != nil {
+				undelivered += client.flushAttempt(timeout - time.Since(started))
+			}
+		}
 		if undelivered == 0 {
 			return nil
 		}
@@ -334,12 +431,44 @@ func (p *Producer) Flush(ctx context.Context) error {
 	}
 }
 
+// flushAttempt starts with a short poll. The client's background poller can
+// take the last delivery report while Flush waits up to 100 ms for another
+// event. Checking the queue sooner avoids that wait when a consumer flushes
+// after each message. Slower deliveries get the rest of the same timeout.
+func (p *Producer) flushAttempt(timeout time.Duration) int {
+	p.usage.RLock()
+	defer p.usage.RUnlock()
+	if p.closed || p.client.IsClosed() {
+		return 0
+	}
+	if pending := p.client.Len(); pending == 0 || timeout <= 0 {
+		return pending
+	}
+
+	const firstPoll = 5 * time.Millisecond
+	if timeout <= firstPoll {
+		return p.client.Flush(int(timeout.Milliseconds()))
+	}
+
+	started := time.Now()
+	undelivered := p.client.Flush(int(firstPoll.Milliseconds()))
+	remaining := timeout.Milliseconds() - time.Since(started).Milliseconds()
+	if undelivered > 0 && remaining > 0 {
+		return p.client.Flush(int(remaining))
+	}
+
+	return undelivered
+}
+
 // handleEvents handles the delivery reports, errors and statistics of the
 // producer until it is closed.
 func (p *Producer) handleEvents() {
 	for event := range p.client.Events() {
 		switch e := event.(type) {
 		case *ckafka.Message:
+			if p.synchronous != nil {
+				p.dequeued(e)
+			}
 			_ = p.report(e, false)
 		case ckafka.Error:
 			_ = p.observe(e)
